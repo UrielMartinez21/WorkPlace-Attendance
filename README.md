@@ -96,7 +96,7 @@ Si algo falla, abre **Registro de ejecución** para ver el mensaje (sección 11)
 | `importHolidays` | Agrega a `Holidays` los festivos de México y Colombia del año en curso y el siguiente. Solo agrega fechas que faltan. | Una vez al inicio y al empezar cada año. |
 | `runAttendanceForDate` | Procesa la fecha escrita en `Config!B2` (obligatoria). Acepta cualquier fecha, fines de semana incluidos. No publica en Chat. | Para corregir o recalcular un día pasado. |
 | `runDailyAttendance` | Procesa siempre el día de hoy e ignora `Config!B2`. No hace nada en sábado ni domingo. No publica en Chat. | Es la función del activador de asistencia. |
-| `postDailyNotice` | Publica el aviso de hoy en el grupo de Chat. Es independiente de la asistencia. No hace nada en sábado ni domingo. Antes de publicar actualiza la pestaña `Vacations` (columna `Progreso` y colores) y elimina las vacaciones vencidas. | Es la función del activador del aviso. También sirve para autorizar el permiso y probar el mensaje. |
+| `postDailyNotice` | Publica el aviso de hoy en el grupo de Chat. Es independiente de la asistencia. No hace nada en sábado ni domingo. Antes de publicar actualiza la pestaña `Vacations` (columna `Progress` y colores) y elimina las vacaciones vencidas. | Es la función del activador del aviso. También sirve para autorizar el permiso y probar el mensaje. |
 | `refreshDashboard` | Reconstruye los datos y fórmulas del dashboard. | Casi nunca: ambas ejecuciones de asistencia ya lo hacen. Los filtros funcionan solos. |
 | `applyAttendanceFormatting` | Vuelve a pintar las filas de `Attendance` según su estado. | Solo si los colores se desordenaron. |
 
@@ -187,26 +187,26 @@ Columnas: `Date`, `Google Chat User ID`, `Employee`, `Status`, `First Check-in`,
 
 ### `Vacations`
 
-Columnas: `Employee`, `Start Date`, `End Date`, `Status` y `Progreso`.
+Columnas: `Employee`, `Start Date`, `End Date`, `Status` y `Progress`. Los encabezados están en inglés y los valores de `Status` y `Progress` en español.
 
-- `Status` es una lista cerrada: `APPROVED`, `PENDING`, `REJECTED`.
-- Solo las filas `APPROVED` cuyo rango incluye la fecha procesada cuentan. Las demás se ignoran y el empleado sigue el flujo normal.
-- `Start Date` y `End Date` tienen selector de calendario (doble clic en la celda) y se muestran como `YYYY-MM-DD`. Inicio y fin están incluidos; para un solo día, la misma fecha en ambas. La validación solo advierte: también se leen fechas escritas o pegadas como texto `YYYY-MM-DD`.
+- `Status` es una lista cerrada: `APROBADO`, `PENDIENTE`, `RECHAZADO`. Las filas con los valores antiguos en inglés (`APPROVED`, `PENDING`, `REJECTED`) se convierten solas a español al ejecutar `setupAttendanceTracker` o `postDailyNotice`. El script también reconoce `APPROVED` si alguien lo escribe.
+- Solo las filas `APROBADO` cuyo rango incluye la fecha procesada cuentan. Las demás se ignoran y el empleado sigue el flujo normal.
+- `Start Date` y `End Date` tienen selector de calendario (doble clic en la celda) y se muestran en formato legible, por ejemplo `vie 20 nov 2026` (el idioma de los nombres depende de la configuración regional del Sheet). Inicio y fin están incluidos; para un solo día, la misma fecha en ambas. La validación solo advierte: también se leen fechas escritas o pegadas como texto `YYYY-MM-DD`.
 - El empleado se relaciona **por nombre** con `Employees` (sin importar mayúsculas ni acentos). La columna `Employee` tiene lista desplegable con los nombres.
-- Una fila `APPROVED` con fechas inválidas o sin nombre **detiene** la ejecución e indica la fila. Si el nombre no existe en `Employees`, solo se registra una advertencia.
+- Una fila `APROBADO` con fechas inválidas o sin nombre **detiene** la ejecución e indica la fila. Si el nombre no existe en `Employees`, solo se registra una advertencia.
 - Esta pestaña también alimenta el aviso diario de Chat (sección 15).
-- **`Progreso`** (columna E) se calcula sola con una fórmula y se actualiza cada día. No se edita a mano: `setupAttendanceTracker` la reescribe.
+- **`Progress`** (columna E) se calcula sola con una fórmula y se actualiza cada día. No se edita a mano: `setupAttendanceTracker` la reescribe.
 
   | Valor | Significado |
   |---|---|
-  | `POR INICIAR` | `APPROVED` y aún no empieza. |
-  | `EN CURSO` | `APPROVED`, ya empezó y todavía no es su último día. |
-  | `COMPLETADA` | `APPROVED` y hoy es su último día, o ya pasó. Una vacación de un solo día queda `COMPLETADA` el mismo día en que se avisa; una del 20 al 25 está `EN CURSO` del 20 al 24 y `COMPLETADA` el 25. |
-  | `-` | `PENDING` o `REJECTED`. |
+  | `POR INICIAR` | `APROBADO` y aún no empieza. |
+  | `EN CURSO` | `APROBADO`, ya empezó y todavía no es su último día. |
+  | `COMPLETADA` | `APROBADO` y hoy es su último día, o ya pasó. Una vacación de un solo día queda `COMPLETADA` el mismo día en que se avisa; una del 20 al 25 está `EN CURSO` del 20 al 24 y `COMPLETADA` el 25. |
+  | `-` | `PENDIENTE` o `RECHAZADO`. |
   | `REVISAR FECHAS` | Las fechas no se pueden leer. |
 
-- **Limpieza automática.** Cada vez que corre `postDailyNotice` (incluso a mano), se eliminan las filas cuya fecha de fin es anterior a hace 1 mes (`VACATION_RETENTION_MONTHS`), sea cual sea su `Status`. Una fila que termina exactamente hace 1 mes todavía se conserva. Las filas con fecha de fin vacía o ilegible no se eliminan. Las filas que quedan conservan su orden y se suben para no dejar huecos; la columna `Progreso`, las listas desplegables y los colores no se alteran. Cada fila eliminada queda escrita en el registro de ejecución (`Vacation removed | nombre | inicio | fin | estatus`) y se puede recuperar desde *Archivo → Historial de versiones*. La función no hace nada en sábado ni domingo, así que la limpieza tampoco.
-- **Colores.** `Status`: `APPROVED` verde, `PENDING` ámbar, `REJECTED` rojo. `Progreso`: `POR INICIAR` azul, `EN CURSO` índigo, `COMPLETADA` gris. Las filas completadas tienen el texto gris y las demás filas alternan un fondo muy claro. Son reglas de formato condicional: `setupAttendanceTracker` reemplaza las suyas y conserva las que hayas agregado tú.
+- **Limpieza automática.** Cada vez que corre `postDailyNotice` (incluso a mano), se eliminan las filas cuya fecha de fin es anterior a hace 1 mes (`VACATION_RETENTION_MONTHS`), sea cual sea su `Status`. Una fila que termina exactamente hace 1 mes todavía se conserva. Las filas con fecha de fin vacía o ilegible no se eliminan. Las filas que quedan conservan su orden y se suben para no dejar huecos; la columna `Progress`, las listas desplegables y los colores no se alteran. Cada fila eliminada queda escrita en el registro de ejecución (`Vacation removed | nombre | inicio | fin | estatus`) y se puede recuperar desde *Archivo → Historial de versiones*. La función no hace nada en sábado ni domingo, así que la limpieza tampoco.
+- **Colores.** `Status`: `APROBADO` verde, `PENDIENTE` ámbar, `RECHAZADO` rojo. `Progress`: `POR INICIAR` azul, `EN CURSO` índigo, `COMPLETADA` gris. Las filas completadas tienen el texto gris y las demás filas alternan un fondo muy claro. Son reglas de formato condicional: `setupAttendanceTracker` reemplaza las suyas y conserva las que hayas agregado tú.
 
 ### `Holidays`
 
@@ -331,7 +331,7 @@ Apps Script ejecuta cada activador en cualquier momento dentro de la hora elegid
 | `Duplicate employee ID: ...` | Hay un ID repetido en `Employees`. |
 | `Employees!D (Country) is missing.` | Falta la columna `Country`. Ejecuta `setupAttendanceTracker`. |
 | `Employees row N: Country must be MX or CO.` | País no reconocido en `Employees!D`. |
-| `Vacations row N: ...` | Una fila `APPROVED` tiene datos inválidos (nombre vacío, fechas con otro formato o inicio posterior al fin). |
+| `Vacations row N: ...` | Una fila `APROBADO` tiene datos inválidos (nombre vacío, fechas con otro formato o inicio posterior al fin). |
 | `Holidays row N: date must use YYYY-MM-DD.` / `Country must be MX, CO or ALL.` | Fila inválida en `Holidays`. Corrígela. |
 | `Holiday calendar for X is not available...` | La cuenta no ve el calendario de festivos del país. En Google Calendar agrégalo desde *Otros calendarios → Explorar calendarios de interés → Festivos* y repite `importHolidays`. |
 | `Another attendance execution is running.` | Hay otra ejecución en curso. Espera y vuelve a intentarlo. |
@@ -426,7 +426,7 @@ Reglas:
 - Es independiente de la asistencia: `runDailyAttendance` y `runAttendanceForDate` no publican nada. Tiene su propio activador.
 - No hace nada en sábado ni domingo.
 - Si no hay asignación de WhatsApp, vacaciones ni cumpleaños, no se publica nada. Un día con solo cumpleaños sí publica.
-- Solo cuentan las vacaciones `APPROVED` de la pestaña `Vacations`.
+- Solo cuentan las vacaciones `APROBADO` de la pestaña `Vacations`.
 - **Ventana de aviso.** Una vacación aparece en "Próximas vacaciones" todos los días hábiles desde que faltan 3 días hábiles hasta el día anterior a su inicio. Ejemplo: si alguien empieza el jueves, se anuncia el lunes, martes y miércoles; el jueves ya sale en "De vacaciones hoy". Así una vacación aprobada con poca anticipación también se anuncia. Las ordena por fecha de inicio y cada línea indica el día de la semana en que empieza.
 - Si una vacación empieza en fin de semana, cuenta como si empezara el lunes para decidir cuándo avisarla, pero la línea muestra sus fechas reales. No considera la pestaña `Holidays` al contar los 3 días.
 - El mensaje no empieza con un saludo, para que `runAttendance` no lo confunda con una entrada.

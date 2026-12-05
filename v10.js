@@ -394,20 +394,6 @@ function setupAttendanceTracker() {
         ]]);
     }
 
-    // Fechas de inicio y fin: la validacion de tipo fecha muestra
-    // el selector de calendario al hacer doble clic. Se fuerza el
-    // formato YYYY-MM-DD (el mismo que usa el script). Solo
-    // advierte, para no bloquear fechas pegadas como texto.
-    // Los valores que ya existen no se modifican.
-    vacations.getRange("B2:C1000")
-        .setNumberFormat("yyyy-mm-dd")
-        .setDataValidation(
-            SpreadsheetApp.newDataValidation()
-                .requireDate()
-                .setAllowInvalid(true)
-                .build()
-        );
-
     // Nombre del empleado: lista tomada de Employees
     // (solo advertencia, no bloquea la captura).
     vacations.getRange("A2:A1000").setDataValidation(
@@ -420,19 +406,8 @@ function setupAttendanceTracker() {
             .build()
     );
 
-    // Estatus: lista cerrada para evitar errores de
-    // captura que dejarian unas vacaciones sin aprobar.
-    vacations.getRange("D2:D1000").setDataValidation(
-        SpreadsheetApp.newDataValidation()
-            .requireValueInList(
-                ["APPROVED", "PENDING", "REJECTED"],
-                true
-            )
-            .setAllowInvalid(false)
-            .build()
-    );
-
-    // Columna Progress (calculada) y colores de la pestana.
+    // Fechas (formato legible y selector de calendario), estatus
+    // (lista en espanol), columna Progress (calculada) y colores.
     formatVacationsSheet_(vacations);
 
     // HOLIDAYS
@@ -544,8 +519,8 @@ function setupAttendanceTracker() {
     report.setColumnWidth(6, 350);
 
     vacations.setColumnWidth(1, 300);
-    vacations.setColumnWidth(2, 130);
-    vacations.setColumnWidth(3, 130);
+    vacations.setColumnWidth(2, 170);
+    vacations.setColumnWidth(3, 170);
     vacations.setColumnWidth(4, 130);
     vacations.setColumnWidth(5, 150);
 
@@ -582,16 +557,16 @@ function setupAttendanceTracker() {
 // 3B. VACATIONS TAB: PROGRESS COLUMN AND COLORS
 // ========================================
 
-// Columna E "Progreso" (formula, se actualiza sola cada dia) y
+// Columna E "Progress" (formula, se actualiza sola cada dia) y
 // colores de la pestana Vacations. No cambia los datos de A:D.
 //
-//   Progreso:
-//     POR INICIAR     -> APPROVED y aun no empieza
-//     EN CURSO        -> APPROVED, ya empezo y aun no es su ultimo dia
-//     COMPLETADA      -> APPROVED y hoy es su ultimo dia o ya paso
+//   Progress (valores):
+//     POR INICIAR     -> APROBADO y aun no empieza
+//     EN CURSO        -> APROBADO, ya empezo y aun no es su ultimo dia
+//     COMPLETADA      -> APROBADO y hoy es su ultimo dia o ya paso
 //                        (una vacacion de un solo dia queda COMPLETADA
 //                        el mismo dia en que se avisa)
-//     -            -> PENDING o REJECTED
+//     -               -> PENDIENTE o RECHAZADO
 //     REVISAR FECHAS  -> fechas ilegibles
 function formatVacationsSheet_(sheet) {
     // Hojas anteriores no tienen la columna E.
@@ -602,7 +577,7 @@ function formatVacationsSheet_(sheet) {
         );
     }
 
-    sheet.getRange("E1").setValue("Progreso");
+    sheet.getRange("E1").setValue("Progress");
 
     // El encabezado nuevo toma el formato del de la columna D.
     sheet.getRange("D1").copyTo(
@@ -610,6 +585,83 @@ function formatVacationsSheet_(sheet) {
         SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
         false
     );
+
+    // Fechas de inicio y fin: formato legible ("vie 20 nov 2026";
+    // los nombres salen en el idioma de la hoja) y la validacion de
+    // tipo fecha, que muestra el selector de calendario al hacer
+    // doble clic. Solo advierte, para no bloquear fechas pegadas.
+    sheet.getRange("B2:C1000")
+        .setNumberFormat("ddd d mmm yyyy")
+        .setDataValidation(
+            SpreadsheetApp.newDataValidation()
+                .requireDate()
+                .setAllowInvalid(true)
+                .build()
+        );
+
+    // Estatus: lista cerrada en espanol.
+    sheet.getRange("D2:D1000").setDataValidation(
+        SpreadsheetApp.newDataValidation()
+            .requireValueInList(
+                ["APROBADO", "PENDIENTE", "RECHAZADO"],
+                true
+            )
+            .setAllowInvalid(false)
+            .build()
+    );
+
+    // Migracion: estatus en ingles -> espanol, y fechas escritas como
+    // texto YYYY-MM-DD -> fechas reales (para que usen el formato
+    // legible). Solo se reescribe lo que cambia.
+    const timezone = sheet.getParent().getSpreadsheetTimeZone();
+
+    const statusRange0 = sheet.getRange("D2:D1000");
+    const statuses = statusRange0.getValues();
+    const spanish = {
+        approved: "APROBADO",
+        pending: "PENDIENTE",
+        rejected: "RECHAZADO"
+    };
+    let statusChanged = false;
+
+    statuses.forEach(row => {
+        const translated = spanish[normalizeText_(row[0])];
+
+        if (translated) {
+            row[0] = translated;
+            statusChanged = true;
+        }
+    });
+
+    if (statusChanged) {
+        statusRange0.setValues(statuses);
+    }
+
+    const dateRange = sheet.getRange("B2:C1000");
+    const dates = dateRange.getValues();
+    let datesChanged = false;
+
+    dates.forEach(row => {
+        for (let column = 0; column < 2; column++) {
+            const value = row[column];
+
+            if (
+                typeof value === "string" &&
+                isValidDateString_(value.trim())
+            ) {
+                row[column] = Utilities.parseDate(
+                    value.trim(),
+                    timezone,
+                    "yyyy-MM-dd"
+                );
+                datesChanged = true;
+            }
+        }
+    });
+
+    if (datesChanged) {
+        dateRange.setValues(dates);
+    }
 
     // Acepta fechas reales de Sheets o texto YYYY-MM-DD, y los
     // mismos estados aprobados que lee el script.
@@ -664,11 +716,11 @@ function formatVacationsSheet_(sheet) {
 
     const rules = [
         // Estatus
-        textRule(statusRange, "APPROVED",
+        textRule(statusRange, "APROBADO",
             colors.onTime, colors.onTimeText),
-        textRule(statusRange, "PENDING",
+        textRule(statusRange, "PENDIENTE",
             colors.missing, colors.missingText),
-        textRule(statusRange, "REJECTED",
+        textRule(statusRange, "RECHAZADO",
             colors.late, colors.lateText),
 
         // Progreso
@@ -728,7 +780,7 @@ function subtractMonths_(date, months) {
 // de fin ilegible o vacia no se elimina.
 //
 // No borra filas de la hoja: reescribe A:D con las filas que se
-// quedan y limpia el sobrante, asi la columna Progreso (formulas),
+// quedan y limpia el sobrante, asi la columna Progress (formulas),
 // las listas desplegables y los colores siguen intactos.
 // Devuelve cuantas filas elimino.
 function purgeExpiredVacations_(sheet, today, timezone) {
@@ -2340,7 +2392,7 @@ function postDailyNotice() {
     }
 
     try {
-        // Actualiza la columna Progreso y los colores, y elimina las
+        // Actualiza la columna Progress y los colores, y elimina las
         // vacaciones terminadas hace mas de VACATION_RETENTION_MONTHS.
         // Un fallo aqui no debe impedir el aviso.
         try {
@@ -4748,6 +4800,12 @@ function refreshDashboard_() {
             )
             .setAllowInvalid(false)
             .build();
+
+    // Se quitan las listas anteriores antes de escribir los
+    // filtros: si el valor guardado (por ejemplo un mes que ya no
+    // tiene datos) no esta en la lista vieja, Sheets rechaza la
+    // escritura. Las listas nuevas se aplican justo despues.
+    dash.getRange("B3:B5").clearDataValidations();
 
     dash.getRange("B3:B5").setNumberFormat("@");
 
