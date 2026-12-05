@@ -432,6 +432,9 @@ function setupAttendanceTracker() {
             .build()
     );
 
+    // Columna Progress (calculada) y colores de la pestana.
+    formatVacationsSheet_(vacations);
+
     // HOLIDAYS
     const holidays = getOrCreateSheet_(
         ss,
@@ -544,6 +547,7 @@ function setupAttendanceTracker() {
     vacations.setColumnWidth(2, 130);
     vacations.setColumnWidth(3, 130);
     vacations.setColumnWidth(4, 130);
+    vacations.setColumnWidth(5, 150);
 
     holidays.setColumnWidth(1, 130);
     holidays.setColumnWidth(2, 110);
@@ -573,6 +577,225 @@ function setupAttendanceTracker() {
     console.log(ss.getUrl());
 }
 
+
+// ========================================
+// 3B. VACATIONS TAB: PROGRESS COLUMN AND COLORS
+// ========================================
+
+// Columna E "Progreso" (formula, se actualiza sola cada dia) y
+// colores de la pestana Vacations. No cambia los datos de A:D.
+//
+//   Progreso:
+//     POR INICIAR     -> APPROVED y aun no empieza
+//     EN CURSO        -> APPROVED, ya empezo y aun no es su ultimo dia
+//     COMPLETADA      -> APPROVED y hoy es su ultimo dia o ya paso
+//                        (una vacacion de un solo dia queda COMPLETADA
+//                        el mismo dia en que se avisa)
+//     -            -> PENDING o REJECTED
+//     REVISAR FECHAS  -> fechas ilegibles
+function formatVacationsSheet_(sheet) {
+    // Hojas anteriores no tienen la columna E.
+    if (sheet.getMaxColumns() < 5) {
+        sheet.insertColumnsAfter(
+            sheet.getMaxColumns(),
+            5 - sheet.getMaxColumns()
+        );
+    }
+
+    sheet.getRange("E1").setValue("Progreso");
+
+    // El encabezado nuevo toma el formato del de la columna D.
+    sheet.getRange("D1").copyTo(
+        sheet.getRange("E1"),
+        SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
+        false
+    );
+
+    // Acepta fechas reales de Sheets o texto YYYY-MM-DD, y los
+    // mismos estados aprobados que lee el script.
+    const formulas = [];
+
+    for (let row = 2; row <= 1000; row++) {
+        const start =
+            "IF(ISNUMBER($B" + row + "),$B" + row +
+            ",DATEVALUE($B" + row + "))";
+        const end =
+            "IF(ISNUMBER($C" + row + "),$C" + row +
+            ",DATEVALUE($C" + row + "))";
+
+        formulas.push([
+            '=IF(OR($A' + row + '="",$B' + row + '="",$C' + row + '=""),"",' +
+            'IF(AND($D' + row + '<>"APPROVED",$D' + row + '<>"APROBADO",' +
+            '$D' + row + '<>"APROBADA"),"-",' +
+            'IFERROR(IF(TODAY()<' + start + ',"POR INICIAR",' +
+            'IF(TODAY()>=' + end + ',"COMPLETADA","EN CURSO")),' +
+            '"REVISAR FECHAS")))'
+        ]);
+    }
+
+    sheet.getRange("E2:E1000").setFormulas(formulas);
+
+    // Alineacion centrada en fechas, estatus y progreso.
+    sheet.getRange("B2:E1000").setHorizontalAlignment("center");
+
+    // Colores con reglas condicionales. Las reglas propias de
+    // esta pestana (mismos rangos) se reemplazan en cada ejecucion;
+    // cualquier otra regla que hayas agregado se conserva.
+    const owned = ["A2:E1000", "A2:C1000", "D2:D1000", "E2:E1000"];
+
+    const kept = sheet.getConditionalFormatRules().filter(rule =>
+        !rule.getRanges().some(range =>
+            owned.includes(range.getA1Notation())
+        )
+    );
+
+    const colors = ATTENDANCE.colors;
+    const statusRange = sheet.getRange("D2:D1000");
+    const progressRange = sheet.getRange("E2:E1000");
+
+    const textRule = (range, text, background, fontColor) =>
+        SpreadsheetApp.newConditionalFormatRule()
+            .whenTextEqualTo(text)
+            .setBackground(background)
+            .setFontColor(fontColor)
+            .setBold(true)
+            .setRanges([range])
+            .build();
+
+    const rules = [
+        // Estatus
+        textRule(statusRange, "APPROVED",
+            colors.onTime, colors.onTimeText),
+        textRule(statusRange, "PENDING",
+            colors.missing, colors.missingText),
+        textRule(statusRange, "REJECTED",
+            colors.late, colors.lateText),
+
+        // Progreso
+        textRule(progressRange, "POR INICIAR",
+            colors.unregistered, colors.unregisteredText),
+        textRule(progressRange, "EN CURSO",
+            colors.vacation, colors.vacationText),
+        textRule(progressRange, "COMPLETADA",
+            colors.holiday, colors.holidayText),
+        textRule(progressRange, "REVISAR FECHAS",
+            colors.late, colors.lateText),
+
+        // Vacaciones ya ejecutadas: texto gris en nombre y fechas.
+        SpreadsheetApp.newConditionalFormatRule()
+            .whenFormulaSatisfied('=$E2="COMPLETADA"')
+            .setFontColor("#9CA3AF")
+            .setRanges([sheet.getRange("A2:C1000")])
+            .build(),
+
+        // Filas alternas.
+        SpreadsheetApp.newConditionalFormatRule()
+            .whenFormulaSatisfied(
+                '=AND($A2<>"",ISEVEN(ROW()))'
+            )
+            .setBackground("#F8FAFC")
+            .setRanges([sheet.getRange("A2:E1000")])
+            .build()
+    ];
+
+    sheet.setConditionalFormatRules(rules.concat(kept));
+}
+
+// YYYY-MM-DD menos n meses. Si el dia no existe en el mes de
+// destino se usa el ultimo dia (31 de marzo - 1 mes = 28 de febrero).
+function subtractMonths_(date, months) {
+    const parts = date.split("-").map(Number);
+
+    const target = new Date(
+        Date.UTC(parts[0], parts[1] - 1 - months, 1)
+    );
+
+    const lastDay = new Date(Date.UTC(
+        target.getUTCFullYear(),
+        target.getUTCMonth() + 1,
+        0
+    )).getUTCDate();
+
+    target.setUTCDate(Math.min(parts[2], lastDay));
+
+    return target.toISOString().slice(0, 10);
+}
+
+
+// Elimina de la pestana Vacations las filas cuya fecha de fin es
+// anterior a "today" menos VACATION_RETENTION_MONTHS, sea cual sea
+// su estatus. Las demas filas conservan su orden. Una fila con fecha
+// de fin ilegible o vacia no se elimina.
+//
+// No borra filas de la hoja: reescribe A:D con las filas que se
+// quedan y limpia el sobrante, asi la columna Progreso (formulas),
+// las listas desplegables y los colores siguen intactos.
+// Devuelve cuantas filas elimino.
+function purgeExpiredVacations_(sheet, today, timezone) {
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow < 2) {
+        return 0;
+    }
+
+    const cutoff = subtractMonths_(
+        today,
+        VACATION_RETENTION_MONTHS
+    );
+
+    const range = sheet.getRange(2, 1, lastRow - 1, 4);
+    const rows = range.getValues();
+
+    const kept = [];
+    const removed = [];
+
+    rows.forEach(row => {
+        const end = toDateString_(row[2], timezone);
+
+        if (isValidDateString_(end) && end < cutoff) {
+            removed.push(row);
+        } else {
+            kept.push(row);
+        }
+    });
+
+    if (removed.length === 0) {
+        console.log(
+            "Vacations purge: nothing older than " + cutoff + "."
+        );
+        return 0;
+    }
+
+    // Se registra cada fila eliminada para poder reponerla desde el
+    // historial de versiones si hiciera falta.
+    removed.forEach(row =>
+        console.log(
+            "Vacation removed | " + row[0] + " | " +
+            toDateString_(row[1], timezone) + " | " +
+            toDateString_(row[2], timezone) + " | " + row[3]
+        )
+    );
+
+    if (kept.length > 0) {
+        sheet.getRange(2, 1, kept.length, 4).setValues(kept);
+    }
+
+    sheet.getRange(
+        2 + kept.length,
+        1,
+        removed.length,
+        4
+    ).clearContent();
+
+    SpreadsheetApp.flush();
+
+    console.log(
+        "Vacations purge: " + removed.length +
+        " row(s) ended before " + cutoff + " were removed."
+    );
+
+    return removed.length;
+}
 
 // ========================================
 // 4. IMPORT EMPLOYEES FROM GOOGLE CHAT
@@ -2061,6 +2284,10 @@ function getApprovedVacationIds_(
 // Dias habiles (lunes a viernes) de anticipacion del aviso.
 const VACATION_NOTICE_DAYS_AHEAD = 3;
 
+// Meses que se conserva una vacacion en la pestana Vacations
+// despues de su fecha de fin. Pasado ese tiempo la fila se elimina.
+const VACATION_RETENTION_MONTHS = 1;
+
 
 // Publica el aviso de hoy (WhatsApp y vacaciones) en el grupo
 // del webhook. Es independiente de runDailyAttendance: tiene su
@@ -2102,12 +2329,45 @@ function postDailyNotice() {
         return;
     }
 
-    postDailyNotice_(
-        vacationSheet,
-        whatsappSheet,
-        employeeSheet,
-        today
-    );
+    // Evita chocar con una ejecucion de asistencia: la limpieza
+    // reescribe la pestana Vacations.
+    const lock = LockService.getScriptLock();
+
+    if (!lock.tryLock(10000)) {
+        throw new Error(
+            "Another attendance execution is running."
+        );
+    }
+
+    try {
+        // Actualiza la columna Progreso y los colores, y elimina las
+        // vacaciones terminadas hace mas de VACATION_RETENTION_MONTHS.
+        // Un fallo aqui no debe impedir el aviso.
+        try {
+            formatVacationsSheet_(vacationSheet);
+
+            purgeExpiredVacations_(
+                vacationSheet,
+                today,
+                ss.getSpreadsheetTimeZone()
+            );
+
+        } catch (error) {
+            console.warn(
+                "Vacations tab update failed: " + error.message
+            );
+        }
+
+        postDailyNotice_(
+            vacationSheet,
+            whatsappSheet,
+            employeeSheet,
+            today
+        );
+
+    } finally {
+        lock.releaseLock();
+    }
 }
 
 

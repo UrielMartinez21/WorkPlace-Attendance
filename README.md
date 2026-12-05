@@ -57,6 +57,7 @@ Otros valores que se pueden ajustar:
 | `excludedNextWords` | Palabras que anulan el saludo, como "tardes". |
 | `colors` | Colores de estados, encabezados y pestañas mensuales. |
 | `VACATION_NOTICE_DAYS_AHEAD` | Días hábiles de la ventana de aviso de vacaciones (3). Está en la sección `AVISO DE VACACIONES EN GOOGLE CHAT`. |
+| `VACATION_RETENTION_MONTHS` | Meses que se conserva una vacación en `Vacations` después de su fecha de fin (1). Pasado ese tiempo se elimina. Está junto a la anterior. |
 
 La URL del webhook de Chat **no** se escribe en el código. Se guarda como propiedad del script (sección 15).
 
@@ -95,7 +96,7 @@ Si algo falla, abre **Registro de ejecución** para ver el mensaje (sección 11)
 | `importHolidays` | Agrega a `Holidays` los festivos de México y Colombia del año en curso y el siguiente. Solo agrega fechas que faltan. | Una vez al inicio y al empezar cada año. |
 | `runAttendanceForDate` | Procesa la fecha escrita en `Config!B2` (obligatoria). Acepta cualquier fecha, fines de semana incluidos. No publica en Chat. | Para corregir o recalcular un día pasado. |
 | `runDailyAttendance` | Procesa siempre el día de hoy e ignora `Config!B2`. No hace nada en sábado ni domingo. No publica en Chat. | Es la función del activador de asistencia. |
-| `postDailyNotice` | Publica el aviso de hoy en el grupo de Chat. Es independiente de la asistencia. No hace nada en sábado ni domingo. | Es la función del activador del aviso. También sirve para autorizar el permiso y probar el mensaje. |
+| `postDailyNotice` | Publica el aviso de hoy en el grupo de Chat. Es independiente de la asistencia. No hace nada en sábado ni domingo. Antes de publicar actualiza la pestaña `Vacations` (columna `Progreso` y colores) y elimina las vacaciones vencidas. | Es la función del activador del aviso. También sirve para autorizar el permiso y probar el mensaje. |
 | `refreshDashboard` | Reconstruye los datos y fórmulas del dashboard. | Casi nunca: ambas ejecuciones de asistencia ya lo hacen. Los filtros funcionan solos. |
 | `applyAttendanceFormatting` | Vuelve a pintar las filas de `Attendance` según su estado. | Solo si los colores se desordenaron. |
 
@@ -186,7 +187,7 @@ Columnas: `Date`, `Google Chat User ID`, `Employee`, `Status`, `First Check-in`,
 
 ### `Vacations`
 
-Columnas: `Employee`, `Start Date`, `End Date`, `Status`.
+Columnas: `Employee`, `Start Date`, `End Date`, `Status` y `Progreso`.
 
 - `Status` es una lista cerrada: `APPROVED`, `PENDING`, `REJECTED`.
 - Solo las filas `APPROVED` cuyo rango incluye la fecha procesada cuentan. Las demás se ignoran y el empleado sigue el flujo normal.
@@ -194,6 +195,18 @@ Columnas: `Employee`, `Start Date`, `End Date`, `Status`.
 - El empleado se relaciona **por nombre** con `Employees` (sin importar mayúsculas ni acentos). La columna `Employee` tiene lista desplegable con los nombres.
 - Una fila `APPROVED` con fechas inválidas o sin nombre **detiene** la ejecución e indica la fila. Si el nombre no existe en `Employees`, solo se registra una advertencia.
 - Esta pestaña también alimenta el aviso diario de Chat (sección 15).
+- **`Progreso`** (columna E) se calcula sola con una fórmula y se actualiza cada día. No se edita a mano: `setupAttendanceTracker` la reescribe.
+
+  | Valor | Significado |
+  |---|---|
+  | `POR INICIAR` | `APPROVED` y aún no empieza. |
+  | `EN CURSO` | `APPROVED`, ya empezó y todavía no es su último día. |
+  | `COMPLETADA` | `APPROVED` y hoy es su último día, o ya pasó. Una vacación de un solo día queda `COMPLETADA` el mismo día en que se avisa; una del 20 al 25 está `EN CURSO` del 20 al 24 y `COMPLETADA` el 25. |
+  | `-` | `PENDING` o `REJECTED`. |
+  | `REVISAR FECHAS` | Las fechas no se pueden leer. |
+
+- **Limpieza automática.** Cada vez que corre `postDailyNotice` (incluso a mano), se eliminan las filas cuya fecha de fin es anterior a hace 1 mes (`VACATION_RETENTION_MONTHS`), sea cual sea su `Status`. Una fila que termina exactamente hace 1 mes todavía se conserva. Las filas con fecha de fin vacía o ilegible no se eliminan. Las filas que quedan conservan su orden y se suben para no dejar huecos; la columna `Progreso`, las listas desplegables y los colores no se alteran. Cada fila eliminada queda escrita en el registro de ejecución (`Vacation removed | nombre | inicio | fin | estatus`) y se puede recuperar desde *Archivo → Historial de versiones*. La función no hace nada en sábado ni domingo, así que la limpieza tampoco.
+- **Colores.** `Status`: `APPROVED` verde, `PENDING` ámbar, `REJECTED` rojo. `Progreso`: `POR INICIAR` azul, `EN CURSO` índigo, `COMPLETADA` gris. Las filas completadas tienen el texto gris y las demás filas alternan un fondo muy claro. Son reglas de formato condicional: `setupAttendanceTracker` reemplaza las suyas y conserva las que hayas agregado tú.
 
 ### `Holidays`
 
@@ -340,6 +353,7 @@ Los errores del aviso de Chat están en la sección 15.
 - El ID del Sheet y el espacio de Chat están escritos en el código. Para usarlo con otro archivo o espacio hay que editarlos.
 - El corte de hora compara al segundo, sin tolerancia.
 - El aviso de Chat se publica en el grupo del webhook, no en el espacio de `Config!B4`.
+- Las vacaciones terminadas hace más de 1 mes se eliminan de `Vacations`. Si reprocesas con `runAttendanceForDate` un día anterior a esa ventana, esas personas ya no figuran de vacaciones y saldrían como `NO CHECK-IN`.
 
 ---
 
