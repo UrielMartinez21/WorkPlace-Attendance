@@ -148,6 +148,18 @@ El resto de las funciones terminan en `_` y son internas: no hay que ejecutarlas
 
 ## 7. Pestañas del Google Sheet
 
+### Formato de las fechas
+
+Las fechas que se capturan a mano usan el mismo formato legible en todas las pestañas. Los nombres del día y del mes salen en el idioma de la configuración regional del Sheet (si ves "Mon" o "Dec", cámbialo en *Archivo → Configuración*).
+
+| Pestaña y columna | Formato | Ejemplo |
+|---|---|---|
+| `Vacations` (inicio y fin), `Holidays` (fecha), `WhatsApp` (fecha) | `ddd d mmm yyyy` | `vie 20 nov 2026` |
+| `Employees` (cumpleaños) | `d mmm yyyy` | `15 mar 1990` |
+| `Config!B2` y `Attendance` (columna `Date`) | `YYYY-MM-DD` (texto) | `2026-11-20` |
+
+`Config!B2` y `Attendance` conservan `YYYY-MM-DD` porque el script las lee y las escribe como texto. Al ejecutar `setupAttendanceTracker`, las fechas de `Vacations`, `Holidays`, `WhatsApp` y `Employees` que estén escritas como texto se convierten a fechas reales para que usen el formato. El valor no cambia. El formato se cambia en `ATTENDANCE.dateFormat` y `ATTENDANCE.birthdayFormat`.
+
 ### `Config`
 
 | Celda | Contenido | Formato |
@@ -178,7 +190,7 @@ Columnas: `Google Chat User ID`, `Employee Name`, `Active`, `Country`, `Area`, `
 - Los valores que cuentan como activo son vacío, `TRUE`, `YES`, `SI`, `SÍ` y `1`.
 - `Country` es `MX` o `CO` (lista desplegable). Vacío equivale a `MX`. Define qué festivos aplican al empleado.
 - `Area` es una lista desplegable con las áreas de `Config!C2:C50`. Solo se usa en el correo. Es opcional y la validación solo advierte. `importEmployeesFromChat` la deja vacía en los empleados nuevos.
-- `Birthday` es la fecha de cumpleaños, con selector de calendario (doble clic en la celda) y formato `YYYY-MM-DD`. Solo cuentan el mes y el día, así que el año puede ser cualquiera. También se leen fechas escritas como `15/03/1990` o `15 de marzo de 1990`. Es opcional y la validación solo advierte. Una fecha ilegible deja una advertencia en el registro. Solo cuentan los empleados activos. Quien nació un 29 de febrero se felicita el 28 de febrero en los años no bisiestos.
+- `Birthday` es la fecha de cumpleaños, con selector de calendario (doble clic en la celda) y formato legible sin día de la semana, por ejemplo `15 mar 1990`. Solo cuentan el mes y el día, así que el año puede ser cualquiera. También se leen fechas escritas como `15/03/1990` o `15 de marzo de 1990`. Es opcional y la validación solo advierte. Una fecha ilegible deja una advertencia en el registro. Solo cuentan los empleados activos. Quien nació un 29 de febrero se felicita el 28 de febrero en los años no bisiestos.
 - No puede haber IDs repetidos: si los hay, la ejecución se detiene.
 
 ### `Attendance`
@@ -212,7 +224,7 @@ Columnas: `Employee`, `Start Date`, `End Date`, `Status` y `Progress`. Los encab
 
 Columnas: `Date`, `Country`, `Name`.
 
-- `Date` va como `YYYY-MM-DD`. `Country` es `MX`, `CO` o `ALL` (aplica a todos los países). `Name` es el nombre del festivo.
+- `Date` tiene selector de calendario (doble clic en la celda) y se muestra en formato legible, por ejemplo `vie 1 ene 2027`. Las fechas escritas como texto (`2027-01-01`) se convierten a fechas reales. `Country` es `MX`, `CO` o `ALL` (aplica a todos los países). `Name` es el nombre del festivo.
 - `importHolidays` la llena desde los calendarios públicos de Google. Después puedes editarla a mano para añadir o quitar festivos.
 - Una fila con fecha o país inválidos **detiene** la ejecución e indica la fila.
 - Si no hay festivos cargados para el año procesado, la ejecución continúa y deja una advertencia.
@@ -438,7 +450,7 @@ Reglas:
 La crea `setupAttendanceTracker`. Columnas: `NOMBRE` y `FECHA`.
 
 - `NOMBRE` tiene una lista desplegable con los nombres de `Employees`. La validación solo advierte, no bloquea.
-- `FECHA` tiene selector de calendario (doble clic en la celda) y se muestra como `5 de enero de 2026`. El script también lee fechas escritas como texto (`2026-01-05`, `05/01/2026`, `5 de enero de 2026`).
+- `FECHA` tiene selector de calendario (doble clic en la celda) y se muestra en formato legible, por ejemplo `lun 5 ene 2026`. El script también lee fechas escritas como texto (`2026-01-05`, `05/01/2026`, `5 de enero de 2026`).
 - Si hay varias filas con la misma fecha, salen todos los nombres.
 - Una fila con fecha ilegible o sin nombre se omite y deja una advertencia en el registro.
 - El nombre no se valida contra `Vacations`: si la persona asignada está de vacaciones, el aviso no lo señala.

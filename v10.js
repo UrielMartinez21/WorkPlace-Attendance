@@ -110,6 +110,14 @@ const ATTENDANCE = {
 
     defaultCutoff: "09:15",
 
+    // Formato de las fechas que se capturan a mano (Vacations,
+    // WhatsApp, Holidays) y de los cumpleanos (Employees). Los
+    // nombres del dia y del mes salen en el idioma de la hoja.
+    // Config!B2 y Attendance conservan YYYY-MM-DD porque el
+    // script las lee como texto.
+    dateFormat: "ddd d mmm yyyy",
+    birthdayFormat: "d mmm yyyy",
+
     // Frases que siempre se reconocen como asistencia,
     // ademas de las de Config!B3.
     builtInPhrases: [
@@ -319,13 +327,20 @@ function setupAttendanceTracker() {
     // de calendario al hacer doble clic. Solo cuentan el mes y el
     // dia; el ano puede ser cualquiera. Solo advierte, no bloquea.
     employees.getRange("F2:F1000")
-        .setNumberFormat("yyyy-mm-dd")
+        .setNumberFormat(ATTENDANCE.birthdayFormat)
         .setDataValidation(
             SpreadsheetApp.newDataValidation()
                 .requireDate()
                 .setAllowInvalid(true)
                 .build()
         );
+
+    // Fechas escritas como texto -> fechas reales (para que usen
+    // el formato legible). El valor no cambia.
+    convertTextDatesToReal_(
+        employees.getRange("F2:F1000"),
+        ss.getSpreadsheetTimeZone()
+    );
 
     // Area: lista tomada de Config!C2:C50. Solo se usa en el
     // correo. La validacion solo advierte, no bloquea.
@@ -417,7 +432,7 @@ function setupAttendanceTracker() {
     );
 
     if (holidays.getLastRow() === 0) {
-        holidays.getRange("A:C")
+        holidays.getRange("B:C")
             .setNumberFormat("@");
 
         holidays.getRange("A1:C1").setValues([[
@@ -426,6 +441,23 @@ function setupAttendanceTracker() {
             "Name"
         ]]);
     }
+
+    // Fecha: formato legible y selector de calendario (solo
+    // advierte). Las fechas escritas como texto se convierten a
+    // fechas reales; el valor no cambia.
+    holidays.getRange("A2:A1000")
+        .setNumberFormat(ATTENDANCE.dateFormat)
+        .setDataValidation(
+            SpreadsheetApp.newDataValidation()
+                .requireDate()
+                .setAllowInvalid(true)
+                .build()
+        );
+
+    convertTextDatesToReal_(
+        holidays.getRange("A2:A1000"),
+        ss.getSpreadsheetTimeZone()
+    );
 
     // Pais del festivo. ALL aplica a todos los paises.
     holidays.getRange("B2:B1000").setDataValidation(
@@ -466,13 +498,18 @@ function setupAttendanceTracker() {
     // calendario al hacer doble clic en la celda. Solo advierte,
     // para no bloquear datos pegados como texto.
     whatsapp.getRange("B2:B1000")
-        .setNumberFormat('d "de" mmmm "de" yyyy')
+        .setNumberFormat(ATTENDANCE.dateFormat)
         .setDataValidation(
             SpreadsheetApp.newDataValidation()
                 .requireDate()
                 .setAllowInvalid(true)
                 .build()
         );
+
+    convertTextDatesToReal_(
+        whatsapp.getRange("B2:B1000"),
+        ss.getSpreadsheetTimeZone()
+    );
 
     // Nombre: lista tomada de Employees (solo advertencia, no
     // bloquea la captura).
@@ -591,7 +628,7 @@ function formatVacationsSheet_(sheet) {
     // tipo fecha, que muestra el selector de calendario al hacer
     // doble clic. Solo advierte, para no bloquear fechas pegadas.
     sheet.getRange("B2:C1000")
-        .setNumberFormat("ddd d mmm yyyy")
+        .setNumberFormat(ATTENDANCE.dateFormat)
         .setDataValidation(
             SpreadsheetApp.newDataValidation()
                 .requireDate()
@@ -751,6 +788,41 @@ function formatVacationsSheet_(sheet) {
     ];
 
     sheet.setConditionalFormatRules(rules.concat(kept));
+}
+
+// Convierte los valores de texto que son fechas ("2026-12-07",
+// "7 de diciembre de 2026", "07/12/2026") en fechas reales de
+// Sheets, para que usen el formato legible de la celda. El valor
+// no cambia; lo que no es una fecha reconocible no se toca. Solo
+// reescribe el rango si hubo algo que convertir.
+function convertTextDatesToReal_(range, timezone) {
+    const values = range.getValues();
+    let changed = false;
+
+    values.forEach(row => {
+        row.forEach((value, column) => {
+            if (typeof value !== "string" || value.trim() === "") {
+                return;
+            }
+
+            const iso = parseAssignmentDate_(value);
+
+            if (iso) {
+                row[column] = Utilities.parseDate(
+                    iso,
+                    timezone,
+                    "yyyy-MM-dd"
+                );
+                changed = true;
+            }
+        });
+    });
+
+    if (changed) {
+        range.setValues(values);
+    }
+
+    return changed;
 }
 
 // YYYY-MM-DD menos n meses. Si el dia no existe en el mes de
@@ -1114,17 +1186,31 @@ function importHolidays(year) {
     }
 
     if (newRows.length > 0) {
-        sheet.getRange("A:C").setNumberFormat("@");
+        // La fecha se guarda como fecha real (formato legible); el
+        // pais y el nombre, como texto.
+        sheet.getRange("B:C").setNumberFormat("@");
+
+        // Formato de fecha en las filas nuevas antes de escribirlas:
+        // una celda con formato texto guardaria la fecha como texto.
+        sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, 1)
+            .setNumberFormat(ATTENDANCE.dateFormat);
 
         sheet.getRange(
             sheet.getLastRow() + 1,
             1,
             newRows.length,
             3
-        ).setValues(newRows);
+        ).setValues(newRows.map(row => [
+            Utilities.parseDate(row[0], timezone, "yyyy-MM-dd"),
+            row[1],
+            row[2]
+        ]));
 
         sheet.getRange(2, 1, sheet.getLastRow() - 1, 3)
             .sort([{ column: 1 }, { column: 2 }]);
+
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, 1)
+            .setNumberFormat(ATTENDANCE.dateFormat);
     }
 
     newRows
@@ -3450,7 +3536,7 @@ function getBirthdays_(employeeSheet, date) {
 
     employeeSheet
         .getRange(2, 1, employeeSheet.getLastRow() - 1, 6)
-        .getDisplayValues()
+        .getValues()
         .forEach((row, index) => {
             const userId = String(row[0]).trim();
             const text = String(row[5]).trim();
@@ -3465,7 +3551,8 @@ function getBirthdays_(employeeSheet, date) {
 
             if (!active) return;
 
-            const birthday = parseAssignmentDate_(text);
+            // Acepta fechas reales de Sheets o texto.
+            const birthday = parseAssignmentDate_(row[5]);
 
             if (!birthday) {
                 console.warn(
