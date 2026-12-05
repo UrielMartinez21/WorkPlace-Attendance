@@ -452,6 +452,7 @@ La crea `setupAttendanceTracker`. Columnas: `NOMBRE` y `FECHA`.
 - `NOMBRE` tiene una lista desplegable con los nombres de `Employees`. La validación solo advierte, no bloquea.
 - `FECHA` tiene selector de calendario (doble clic en la celda) y se muestra en formato legible, por ejemplo `lun 5 ene 2026`. El script también lee fechas escritas como texto (`2026-01-05`, `05/01/2026`, `5 de enero de 2026`).
 - Si hay varias filas con la misma fecha, salen todos los nombres.
+- Los registros alternan un fondo muy claro, igual que en `Vacations`, y la fecha va centrada. Es una regla de formato condicional que `setupAttendanceTracker` reemplaza; las reglas que agregues tú se conservan.
 - Una fila con fecha ilegible o sin nombre se omite y deja una advertencia en el registro.
 - El nombre no se valida contra `Vacations`: si la persona asignada está de vacaciones, el aviso no lo señala.
 - Si actualizas desde una versión con columna `DIA`, `setupAttendanceTracker` la elimina con su contenido.

@@ -523,6 +523,9 @@ function setupAttendanceTracker() {
             .build()
     );
 
+    // Colores alternos entre registros y fecha centrada.
+    formatWhatsappSheet_(whatsapp);
+
     // HEADER FORMATTING
     [config, employees, report, vacations, holidays, whatsapp].forEach(sheet => {
         sheet.setFrozenRows(1);
@@ -788,6 +791,29 @@ function formatVacationsSheet_(sheet) {
     ];
 
     sheet.setConditionalFormatRules(rules.concat(kept));
+}
+
+// Pestana WhatsApp: fondo alterno entre registros (mismo estilo
+// que Vacations) y fecha centrada. Solo reemplaza su propia regla
+// de formato condicional; las que hayas agregado tu se conservan.
+function formatWhatsappSheet_(sheet) {
+    const stripeRange = "A2:B1000";
+
+    const kept = sheet.getConditionalFormatRules().filter(rule =>
+        !rule.getRanges().some(range =>
+            range.getA1Notation() === stripeRange
+        )
+    );
+
+    const stripe = SpreadsheetApp.newConditionalFormatRule()
+        .whenFormulaSatisfied('=AND($A2<>"",ISEVEN(ROW()))')
+        .setBackground("#F8FAFC")
+        .setRanges([sheet.getRange(stripeRange)])
+        .build();
+
+    sheet.setConditionalFormatRules([stripe].concat(kept));
+
+    sheet.getRange("B2:B1000").setHorizontalAlignment("center");
 }
 
 // Convierte los valores de texto que son fechas ("2026-12-07",
