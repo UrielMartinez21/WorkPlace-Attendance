@@ -2090,7 +2090,9 @@ function runAttendanceInternal_(mode) {
             .map(row => String(row[0]).trim())
             .filter(Boolean),
         // Cumpleanos de hoy (y del fin de semana si es lunes).
-        getBirthdayNotice_(employeeSheet, date)
+        getBirthdayNotice_(employeeSheet, date),
+        // Festivos de hoy y del siguiente dia habil.
+        getHolidayNotice_(holidaySheet, date)
     );
 
     // El dashboard no debe impedir que la asistencia ya
@@ -3761,7 +3763,8 @@ function sendAttendanceReport_(
     holidayInfo,
     employeeInfo,
     areaList,
-    birthdays
+    birthdays,
+    holidayNotice
 ) {
     if (recipients.length === 0) {
         return;
@@ -3770,6 +3773,16 @@ function sendAttendanceReport_(
     holidayInfo = holidayInfo || [];
     areaList = areaList || [];
     birthdays = birthdays || [];
+
+    // Sin holidayNotice se usan solo los festivos de hoy que ya
+    // calculo la ejecucion.
+    holidayNotice = holidayNotice || {
+        today: holidayInfo.map(info => ({
+            country: info.country,
+            name: info.name
+        })),
+        next: { label: "", items: [] }
+    };
 
     // Area y pais de cada fila por ID de usuario (Employees!E y D).
     // Sin area asignada: "Sin área".
@@ -3800,11 +3813,28 @@ function sendAttendanceReport_(
     const holidayCount = results
         .filter(row => row[3] === "HOLIDAY").length;
 
-    // "México: Día del Trabajo (3)"
-    const holidayLabels = holidayInfo.map(info =>
-        ATTENDANCE.countries[info.country] + ": " +
-        info.name + " (" + info.count + ")"
+    // Empleados que tienen festivo hoy, por pais.
+    const holidayCounts = new Map(
+        holidayInfo.map(info => [info.country, info.count])
     );
+
+    // "🇨🇴 Colombia: Navidad (12 empleados)". El conteo solo se
+    // muestra en los festivos de hoy.
+    const holidayEntry = (item, withCount) => {
+        const count = withCount ? holidayCounts.get(item.country) : 0;
+
+        return (ATTENDANCE.countryFlags[item.country] || "🎌") + " " +
+            ATTENDANCE.countries[item.country] + ": " + item.name +
+            (count
+                ? " (" + count + (count === 1 ? " empleado" : " empleados") + ")"
+                : "");
+    };
+
+    const holidayToday = holidayNotice.today
+        .map(item => holidayEntry(item, true));
+
+    const holidayNext = holidayNotice.next.items
+        .map(item => holidayEntry(item, false));
 
     const missing = results
         .filter(row => row[3] === "NO CHECK-IN")
@@ -3832,8 +3862,14 @@ function sendAttendanceReport_(
             " | Vacaciones: " + vacationCount +
             (holidayCount > 0 ? " | Festivo: " + holidayCount : "") +
             " | Sin registro: " + missing.length,
-        ...(holidayLabels.length > 0
-            ? ["Festivo - " + holidayLabels.join("; ")]
+        ...(holidayToday.length > 0
+            ? ["Festivo hoy - " + holidayToday.join("; ")]
+            : []),
+        ...(holidayNext.length > 0
+            ? [
+                "Festivo " + holidayNotice.next.label + " - " +
+                holidayNext.join("; ")
+            ]
             : []),
         "",
         "LLEGARON TARDE (" + late.length + ")"
@@ -3976,6 +4012,16 @@ function sendAttendanceReport_(
         '<tr style="background:' +
             (index % 2 ? "#F9FAFB" : "#FFFFFF") + ';">';
 
+    // Recuadro gris con un titulo y una linea por pais.
+    const holidayBanner = (title, items) =>
+        '<tr><td style="padding:14px 28px 0 28px;">' +
+            '<div style="padding:10px 14px;border-radius:8px;background:' +
+            colors.holiday + ';color:' + colors.holidayText + ';' +
+            font + 'font-size:13px;line-height:1.6;">' +
+            '<strong>' + escapeHtml_(title) + '</strong>' +
+            items.map(item => '<br>' + escapeHtml_(item)).join("") +
+            '</div></td></tr>';
+
     const lateRows = late.length === 0
         ? emptyRow(5)
         : late.map((row, index) =>
@@ -4075,15 +4121,15 @@ function sendAttendanceReport_(
                 '</tr></table>' +
             '</td></tr>' +
 
-            // Festivos del dia (solo si hay)
-            (holidayLabels.length > 0
-                ? '<tr><td style="padding:14px 28px 0 28px;' + font +
-                    'font-size:13px;color:' + colors.holidayText + ';">' +
-                    '<span style="display:inline-block;padding:6px 12px;' +
-                    'border-radius:8px;background:' + colors.holiday + ';">' +
-                    '🎌 Festivo &mdash; ' +
-                    escapeHtml_(holidayLabels.join("; ")) +
-                    '</span></td></tr>'
+            // Festivos de hoy y del siguiente dia habil (solo si hay)
+            (holidayToday.length > 0
+                ? holidayBanner("🎌 Festivo hoy", holidayToday)
+                : "") +
+            (holidayNext.length > 0
+                ? holidayBanner(
+                    "📆 Festivo " + holidayNotice.next.label,
+                    holidayNext
+                )
                 : "") +
 
             // Listas
