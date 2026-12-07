@@ -50,6 +50,7 @@ Otros valores que se pueden ajustar:
 | Campo | Para qué sirve |
 |---|---|
 | `countries` y `defaultCountry` | Países admitidos en `Employees!D` (`MX`, `CO`) y el que se asigna a los empleados nuevos (`MX`). |
+| `countryFlags` | Bandera de cada país en el aviso de Chat de festivos (`🇲🇽`, `🇨🇴`). |
 | `holidayCalendars` | IDs de los calendarios públicos de festivos que usa `importHolidays`. |
 | `holidayExcludePattern` | Eventos de esos calendarios que no son días no laborables (Día de la Madre, etc.) y se omiten. |
 | `builtInPhrases` | Frases que siempre cuentan como asistencia. |
@@ -325,7 +326,7 @@ Son dos activadores independientes. En Apps Script abre **Activadores** → **Ag
 | `runDailyAttendance` | Posterior a la hora límite de entrada. |
 | `postDailyNotice` | La que prefieras para el aviso, por ejemplo temprano por la mañana. No depende de la asistencia. |
 
-Apps Script ejecuta cada activador en cualquier momento dentro de la hora elegida. Ambas funciones no hacen nada en fin de semana. Los festivos de asistencia se resuelven por la pestaña `Holidays` y el país de cada empleado. El aviso de Chat no considera festivos.
+Apps Script ejecuta cada activador en cualquier momento dentro de la hora elegida. Ambas funciones no hacen nada en fin de semana. Los festivos de asistencia se resuelven por la pestaña `Holidays` y el país de cada empleado. El aviso de Chat se publica aunque sea festivo y lo anuncia (sección 15), pero no cuenta los festivos al calcular la ventana de vacaciones.
 
 ---
 
@@ -394,11 +395,12 @@ Los errores del aviso de Chat están en la sección 15.
 
 ## 15. Aviso diario en Google Chat
 
-La función `postDailyNotice` publica un mensaje en el grupo de asistencia con cuatro datos:
+La función `postDailyNotice` publica un mensaje en el grupo de asistencia con estos datos:
 
 - Quién atiende los mensajes de WhatsApp hoy.
 - Quién está de vacaciones hoy.
 - Quién empezará vacaciones en los próximos 3 días hábiles (lunes a viernes).
+- Si hoy o el siguiente día hábil es festivo en México o Colombia (pestaña `Holidays`), en las secciones `🎌 Festivo hoy` y `📆 Festivo mañana`.
 - Quién cumple años hoy (`Employees!F`), en la sección `🎂 Cumpleaños de hoy`. Los lunes también aparecen quienes cumplieron años el sábado o el domingo anteriores, con la leyenda `cumplió el sábado 10/01`.
 
 Ejemplo:
@@ -437,7 +439,8 @@ Reglas:
 
 - Es independiente de la asistencia: `runDailyAttendance` y `runAttendanceForDate` no publican nada. Tiene su propio activador.
 - No hace nada en sábado ni domingo.
-- Si no hay asignación de WhatsApp, vacaciones ni cumpleaños, no se publica nada. Un día con solo cumpleaños sí publica.
+- Si no hay festivo, asignación de WhatsApp, vacaciones ni cumpleaños, no se publica nada. Un día con solo un festivo o solo cumpleaños sí publica.
+- **Festivos.** Salen justo debajo del encabezado, con la bandera, el país y el nombre que tengas en `Holidays`. Una fila con país `ALL` muestra los dos países. "Festivo mañana" se refiere al siguiente día hábil: de lunes a jueves dice `mañana`, y un viernes dice por ejemplo `Festivo el lunes 21 de diciembre`. Si `Holidays` tiene una fila inválida, los festivos se omiten con una advertencia y el resto del aviso se publica. Para que aparezcan hay que tener `Holidays` cargada (`importHolidays`).
 - Solo cuentan las vacaciones `APROBADO` de la pestaña `Vacations`.
 - **Ventana de aviso.** Una vacación aparece en "Próximas vacaciones" todos los días hábiles desde que faltan 3 días hábiles hasta el día anterior a su inicio. Ejemplo: si alguien empieza el jueves, se anuncia el lunes, martes y miércoles; el jueves ya sale en "De vacaciones hoy". Así una vacación aprobada con poca anticipación también se anuncia. Las ordena por fecha de inicio y cada línea indica el día de la semana en que empieza.
 - Si una vacación empieza en fin de semana, cuenta como si empezara el lunes para decidir cuándo avisarla, pero la línea muestra sus fechas reales. No considera la pestaña `Holidays` al contar los 3 días.

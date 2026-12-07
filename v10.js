@@ -81,6 +81,12 @@ const ATTENDANCE = {
 
     defaultCountry: "MX",
 
+    // Bandera de cada pais para el aviso de Chat.
+    countryFlags: {
+        MX: "🇲🇽",
+        CO: "🇨🇴"
+    },
+
     // Calendarios publicos de Google que usa importHolidays().
     // Se prueba cada ID en orden hasta encontrar uno disponible.
     holidayCalendars: {
@@ -791,6 +797,59 @@ function formatVacationsSheet_(sheet) {
     ];
 
     sheet.setConditionalFormatRules(rules.concat(kept));
+}
+
+// Festivos de la pestana Holidays para el aviso de Chat:
+//   today -> festivos de "date"
+//   next  -> festivos del siguiente dia habil (lunes a viernes),
+//            con la etiqueta "mañana" o, si salta el fin de semana,
+//            "el lunes 14 de diciembre".
+// Cada item es { country, name } (Country = ALL ya viene
+// expandido a todos los paises). Si la pestana falta o tiene una
+// fila invalida, se deja una advertencia y se omiten los festivos;
+// no impide el resto del aviso.
+function getHolidayNotice_(holidaySheet, date) {
+    const nextDate = addBusinessDays_(date, 1);
+
+    const result = {
+        today: [],
+        next: {
+            date: nextDate,
+            label: nextDate === addDays_(date, 1)
+                ? "mañana"
+                : "el " + formatLongDate_(nextDate)
+                    .replace(/ de \d{4}$/, ""),
+            items: []
+        }
+    };
+
+    if (!holidaySheet) {
+        return result;
+    }
+
+    let holidays;
+
+    try {
+        holidays = readHolidays_(holidaySheet, ATTENDANCE.timezone);
+    } catch (error) {
+        console.warn(
+            "Holiday notice skipped: " + error.message
+        );
+        return result;
+    }
+
+    const toItems = byCountry =>
+        Object.keys(ATTENDANCE.countries)
+            .filter(country => byCountry && byCountry.has(country))
+            .map(country => ({
+                country: country,
+                name: byCountry.get(country)
+            }));
+
+    result.today = toItems(holidays.get(date));
+    result.next.items = toItems(holidays.get(nextDate));
+
+    return result;
 }
 
 // Pestana WhatsApp: fondo alterno entre registros (mismo estilo
@@ -2469,6 +2528,9 @@ function postDailyNotice() {
     const employeeSheet = ss.getSheetByName(
         ATTENDANCE.sheets.employees
     );
+    const holidaySheet = ss.getSheetByName(
+        ATTENDANCE.sheets.holidays
+    );
 
     if (!vacationSheet) {
         throw new Error(
@@ -2526,6 +2588,7 @@ function postDailyNotice() {
             vacationSheet,
             whatsappSheet,
             employeeSheet,
+            holidaySheet,
             today
         );
 
@@ -2705,6 +2768,7 @@ function postDailyNotice_(
     vacationSheet,
     whatsappSheet,
     employeeSheet,
+    holidaySheet,
     date
 ) {
     const lastRow = vacationSheet.getLastRow();
@@ -2771,11 +2835,16 @@ function postDailyNotice_(
     // Cumpleanos de hoy; los lunes, tambien los del fin de semana.
     const birthdays = getBirthdayNotice_(employeeSheet, date);
 
+    // Festivos de hoy y del siguiente dia habil (Holidays).
+    const holidayNotice = getHolidayNotice_(holidaySheet, date);
+
     if (
         assignees.length === 0 &&
         today.length === 0 &&
         upcoming.length === 0 &&
-        birthdays.length === 0
+        birthdays.length === 0 &&
+        holidayNotice.today.length === 0 &&
+        holidayNotice.next.items.length === 0
     ) {
         console.log("Daily notice skipped: nothing to report.");
         return;
@@ -2804,6 +2873,30 @@ function postDailyNotice_(
         "📅 _" + formatLongDate_(date) + "_",
         divider
     ];
+
+    // "🇨🇴 Colombia  —  _Nombre del festivo_"
+    const holidayLine = item =>
+        (ATTENDANCE.countryFlags[item.country] || "🎌") + " " +
+        ATTENDANCE.countries[item.country] +
+        "  —  _" + safe(item.name) + "_";
+
+    if (holidayNotice.today.length > 0) {
+        lines.push("");
+        lines.push("🎌 *Festivo hoy*");
+
+        holidayNotice.today.forEach(item =>
+            lines.push(holidayLine(item))
+        );
+    }
+
+    if (holidayNotice.next.items.length > 0) {
+        lines.push("");
+        lines.push("📆 *Festivo " + holidayNotice.next.label + "*");
+
+        holidayNotice.next.items.forEach(item =>
+            lines.push(holidayLine(item))
+        );
+    }
 
     if (assignees.length > 0) {
         lines.push("");
@@ -2870,7 +2963,9 @@ function postDailyNotice_(
         "Daily notice posted. WhatsApp: " + assignees.length +
         " | Vacation today: " + today.length +
         " | Upcoming: " + upcoming.length +
-        " | Birthdays: " + birthdays.length
+        " | Birthdays: " + birthdays.length +
+        " | Holidays today: " + holidayNotice.today.length +
+        " | Holidays next: " + holidayNotice.next.items.length
     );
 }
 
