@@ -123,7 +123,14 @@ const ATTENDANCE = {
         lookbackDays: 14,
         defaultHrEmails: "beneficiosgch@s4learning.com",
         defaultConfirmationPhrases:
-            "registradas correctamente en el sistema"
+            "registradas correctamente en el sistema",
+
+        // Respuesta automatica cuando las fechas son incorrectas
+        // (faltan, no se entienden o el inicio es posterior al fin).
+        // Se activa en Config!B10.
+        maxAutoReplies: 10,
+        replyMarker:
+            "[Aviso automático: solicitud de vacaciones con fechas incorrectas]"
     },
 
     // Formato de las fechas que se capturan a mano (Vacations,
@@ -253,7 +260,7 @@ function setupAttendanceTracker() {
     // Forzar formato texto en cada ejecución para
     // evitar que Sheets convierta la fecha (B2) o
     // la hora (B5) a otro tipo de dato.
-    config.getRange("B2:B9")
+    config.getRange("B2:B10")
         .setNumberFormat("@");
 
     if (config.getLastRow() === 0) {
@@ -318,11 +325,22 @@ function setupAttendanceTracker() {
         );
     }
 
-    // Si A8 o A9 ya tenian otro contenido, el setup no lo
+    // Responder en el hilo cuando las fechas de una solicitud no
+    // coinciden (YES o NO). Solo se escribe si esta vacio.
+    if (!config.getRange("A10").getValue()) {
+        config.getRange("A10").setValue("Reply To Invalid Requests");
+    }
+
+    if (!config.getRange("B10").getValue()) {
+        config.getRange("B10").setValue("YES");
+    }
+
+    // Si A8, A9 o A10 ya tenian otro contenido, el setup no lo
     // sobrescribe: se avisa para que lo cambies a mano.
     [
         ["A8", "HR Emails", "B8"],
-        ["A9", "HR Confirmation Phrases", "B9"]
+        ["A9", "HR Confirmation Phrases", "B9"],
+        ["A10", "Reply To Invalid Requests", "B10"]
     ].forEach(([cell, label, valueCell]) => {
         const current = String(config.getRange(cell).getValue());
 
@@ -5494,6 +5512,154 @@ function parseVacationFields_(text) {
 }
 
 
+// "Falta la fecha de inicio." / "No se entiende la fecha de fin (...)."
+function describeDateProblem_(label, text) {
+    const value = String(text === undefined ? "" : text).trim();
+
+    if (value === "") {
+        return "Falta la fecha de " + label + ".";
+    }
+
+    return "No se entiende la fecha de " + label + " (\"" +
+        value.slice(0, 60) + "\").";
+}
+
+
+// Texto de la respuesta automatica a una solicitud con fechas
+// incorrectas. El ejemplo lleva las etiquetas de la solicitud, pero
+// la marca del final hace que el script ignore este mensaje y no lo
+// lea como una solicitud.
+function buildInvalidRequestReply_(problems, marker) {
+    return [
+        "Hola,",
+        "",
+        "No pudimos registrar tu solicitud de vacaciones por lo siguiente:",
+        "",
+        ...problems.map(problem => "- " + problem),
+        "",
+        "Por favor envía una nueva solicitud con las fechas corregidas " +
+            "y esta estructura:",
+        "",
+        "Inicio de vacaciones: 04 de Enero del 2027",
+        "Fin de vacaciones: 11 de Enero del 2027",
+        "Regreso de vacaciones: 12 de Enero del 2027",
+        "Total: 6 días",
+        "",
+        "Este mensaje se generó automáticamente.",
+        marker
+    ].join("\n");
+}
+
+// Version HTML de la respuesta automatica. Solo estilos en linea y
+// tablas, que es lo que soportan Gmail y Outlook. Incluye la marca
+// al final (visible, en gris) para que el script reconozca el mensaje.
+function buildInvalidRequestReplyHtml_(problems, marker) {
+    const colors = ATTENDANCE.colors;
+    const font = "font-family:Arial,Helvetica,sans-serif;";
+
+    const problemRows = problems.map(problem =>
+        '<tr><td style="padding:0 0 8px 0;">' +
+            '<div style="background:' + colors.late + ';color:' +
+            colors.lateText + ';border-radius:8px;padding:10px 14px;' +
+            font + 'font-size:14px;line-height:1.5;">' +
+            '⚠️ ' + escapeHtml_(problem) + '</div>' +
+        '</td></tr>'
+    ).join("");
+
+    const exampleRow = (label, value) =>
+        '<tr>' +
+            '<td style="padding:6px 14px;' + font + 'font-size:13px;' +
+                'color:#6B7280;white-space:nowrap;">' + label + '</td>' +
+            '<td style="padding:6px 14px;' + font + 'font-size:14px;' +
+                'color:#111827;font-weight:bold;">' + value + '</td>' +
+        '</tr>';
+
+    return '<div style="background:#F3F4F6;padding:24px 8px;">' +
+        '<table role="presentation" align="center" width="100%" ' +
+            'cellpadding="0" cellspacing="0" style="max-width:600px;' +
+            'margin:0 auto;background:#FFFFFF;border-radius:12px;' +
+            'overflow:hidden;' + font + '">' +
+
+            // Encabezado
+            '<tr><td style="background:' + colors.header +
+                ';padding:24px 28px;">' +
+                '<div style="' + font + 'color:#BFD3F2;font-size:12px;' +
+                    'letter-spacing:1px;text-transform:uppercase;">' +
+                    'Solicitud de vacaciones</div>' +
+                '<div style="' + font + 'color:#FFFFFF;font-size:22px;' +
+                    'font-weight:bold;margin-top:6px;">' +
+                    'No pudimos registrar tu solicitud</div>' +
+            '</td></tr>' +
+
+            // Problemas
+            '<tr><td style="padding:24px 28px 8px 28px;' + font +
+                'font-size:14px;color:#111827;line-height:1.6;">' +
+                'Hola,<br>Revisamos tu solicitud y encontramos lo ' +
+                'siguiente:</td></tr>' +
+            '<tr><td style="padding:8px 28px 0 28px;">' +
+                '<table role="presentation" width="100%" cellpadding="0" ' +
+                    'cellspacing="0">' + problemRows + '</table>' +
+            '</td></tr>' +
+
+            // Como corregirla
+            '<tr><td style="padding:16px 28px 0 28px;' + font +
+                'font-size:16px;font-weight:bold;color:#111827;">' +
+                '📝 Cómo corregirla</td></tr>' +
+            '<tr><td style="padding:8px 28px 0 28px;' + font +
+                'font-size:14px;color:#374151;line-height:1.6;">' +
+                'Envía una nueva solicitud, con el mismo asunto, usando ' +
+                'esta estructura:</td></tr>' +
+            '<tr><td style="padding:12px 28px 0 28px;">' +
+                '<table role="presentation" width="100%" cellpadding="0" ' +
+                    'cellspacing="0" style="background:#F9FAFB;' +
+                    'border:1px solid #E5E7EB;border-radius:8px;">' +
+                    exampleRow("Inicio de vacaciones", "04 de Enero del 2027") +
+                    exampleRow("Fin de vacaciones", "11 de Enero del 2027") +
+                    exampleRow("Regreso de vacaciones", "12 de Enero del 2027") +
+                    exampleRow("Total", "6 días") +
+                '</table>' +
+            '</td></tr>' +
+            '<tr><td style="padding:12px 28px 24px 28px;' + font +
+                'font-size:13px;color:#6B7280;line-height:1.6;">' +
+                'Escribe cada fecha con día, mes y año. Los datos de ' +
+                'arriba son solo un ejemplo.</td></tr>' +
+
+            // Pie
+            '<tr><td style="padding:16px 28px;background:#F9FAFB;' +
+                'border-top:1px solid #E5E7EB;' + font + 'font-size:12px;' +
+                'color:#6B7280;line-height:1.6;">' +
+                'Este mensaje se generó automáticamente.<br>' +
+                '<span style="color:#9CA3AF;">' + escapeHtml_(marker) +
+                '</span></td></tr>' +
+
+        '</table></div>';
+}
+
+
+// Envia a tu propio correo un ejemplo de la respuesta automatica para
+// ver como se ve, sin escribir a ningun empleado. No lee ni escribe
+// nada en la hoja.
+function sendTestInvalidRequestReply() {
+    const to = Session.getEffectiveUser().getEmail();
+
+    const problems = [
+        "Falta la fecha de inicio.",
+        "No se entiende la fecha de fin (\"el lunes que viene\")."
+    ];
+
+    const marker = ATTENDANCE.vacationEmail.replyMarker;
+
+    MailApp.sendEmail({
+        to: to,
+        subject: "[PRUEBA] Respuesta automática de vacaciones",
+        name: "Control de asistencia",
+        body: buildInvalidRequestReply_(problems, marker),
+        htmlBody: buildInvalidRequestReplyHtml_(problems, marker)
+    });
+
+    console.log("Test reply sent to " + to);
+}
+
 // Dias de lunes a viernes entre dos fechas YYYY-MM-DD, inclusive.
 function countWeekdays_(start, end) {
     let count = 0;
@@ -5561,6 +5727,27 @@ function processVacationEmails_(dryRun) {
             "(phrases in B9)."
         );
     }
+
+    // Respuesta automatica a solicitudes con fechas incorrectas
+    // (Config!B10). Si A10 no tiene la etiqueta esperada, queda
+    // desactivada.
+    const replyLabelOk =
+        normalizeText_(config.getRange("A10").getDisplayValue()) ===
+        "reply to invalid requests";
+
+    const replyEnabled = replyLabelOk &&
+        ["yes", "si", "true", "1"].includes(
+            normalizeText_(config.getRange("B10").getDisplayValue())
+        );
+
+    if (!replyLabelOk) {
+        console.warn(
+            "Config!A10 is not \"Reply To Invalid Requests\": " +
+            "automatic replies are disabled."
+        );
+    }
+
+    const replyMarkerKey = normalizeText_(settings.replyMarker);
 
     // Correos de RH y frases de confirmacion (Config!B8, B9).
     const hrEmails = new Set(
@@ -5656,7 +5843,7 @@ function processVacationEmails_(dryRun) {
 
     const summary = {
         created: 0, updated: 0, unchanged: 0,
-        review: 0, ignored: 0
+        review: 0, ignored: 0, replied: 0
     };
 
     const isPending = status =>
@@ -5665,6 +5852,10 @@ function processVacationEmails_(dryRun) {
     threads.forEach(thread => {
         const requests = [];
         const confirmations = [];
+
+        // Fechas de las respuestas automaticas que este script ya
+        // envio en el hilo (llevan la marca de settings.replyMarker).
+        const autoReplyDates = [];
 
         console.log(
             mode + "THREAD | messages: " +
@@ -5682,6 +5873,13 @@ function processVacationEmails_(dryRun) {
 
             const sender = extractEmailAddress_(message.getFrom());
             const text = splitQuotedText_(message.getPlainBody());
+
+            // Respuesta automatica propia: no es solicitud ni
+            // confirmacion.
+            if (normalizeText_(text.own).includes(replyMarkerKey)) {
+                autoReplyDates.push(message.getDate());
+                return;
+            }
 
             // Confirmacion de RH: remitente de RH y frase en lo que
             // escribio (no en el texto citado).
@@ -5702,8 +5900,25 @@ function processVacationEmails_(dryRun) {
             // escribio el remitente (no en el texto citado).
             const fields = parseVacationFields_(text.own);
 
-            if (fields.startText || fields.endText) {
+            const hasLabels =
+                "startText" in fields || "endText" in fields;
+
+            // Sin etiquetas de fecha: solo cuenta como solicitud
+            // incompleta si es un mensaje nuevo (asunto sin "Re:")
+            // de un empleado conocido. Asi no se confunden las
+            // respuestas del jefe o de RH con solicitudes.
+            const isReply = /^\s*(re|rv|fw|fwd)\s*:/i
+                .test(message.getSubject());
+
+            const incomplete =
+                !hasLabels &&
+                !isReply &&
+                employeesByEmail.has(sender) &&
+                text.own.trim() !== "";
+
+            if (hasLabels || incomplete) {
                 requests.push({
+                    message: message,
                     date: message.getDate(),
                     sender: sender,
                     fields: fields,
@@ -5771,6 +5986,63 @@ function processVacationEmails_(dryRun) {
             }
         });
 
+        // Responde en el mismo hilo a una solicitud con fechas
+        // incorrectas: una sola vez, solo a empleados conocidos
+        // (Employees!G), solo si Config!B10 esta activo y sin pasar
+        // del limite por ejecucion.
+        const answerRequest = (request, problems, reason) => {
+            const alreadyAnswered = autoReplyDates.some(date =>
+                date.getTime() > request.date.getTime()
+            );
+
+            if (!replyEnabled) {
+                console.log(
+                    mode + "REPLY skipped (disabled in Config!B10)."
+                );
+
+            } else if (!employeesByEmail.has(request.sender)) {
+                console.log(
+                    mode + "REPLY skipped (sender is not an employee): " +
+                    request.sender
+                );
+
+            } else if (alreadyAnswered) {
+                console.log(
+                    mode + "REPLY skipped (already answered) | " +
+                    request.sender
+                );
+
+            } else if (summary.replied >= settings.maxAutoReplies) {
+                console.warn(
+                    mode + "REPLY skipped (limit of " +
+                    settings.maxAutoReplies + " per run)."
+                );
+
+            } else {
+                summary.replied++;
+
+                console.log(
+                    mode + "REPLY to " + request.sender + " | " + reason
+                );
+
+                if (!dryRun) {
+                    request.message.reply(
+                        buildInvalidRequestReply_(
+                            problems,
+                            settings.replyMarker
+                        ),
+                        {
+                            name: "Control de asistencia",
+                            htmlBody: buildInvalidRequestReplyHtml_(
+                                problems,
+                                settings.replyMarker
+                            )
+                        }
+                    );
+                }
+            }
+        };
+
         requests.forEach((request, requestIndex) => {
             const tag =
                 request.sender + " | " +
@@ -5786,16 +6058,48 @@ function processVacationEmails_(dryRun) {
             };
 
             // ---------- Validaciones ----------
-            if (!request.start || !request.end) {
+            const dateProblems = [];
+
+            if (!request.start) {
+                dateProblems.push(
+                    describeDateProblem_("inicio", request.fields.startText)
+                );
+            }
+
+            if (!request.end) {
+                dateProblems.push(
+                    describeDateProblem_("fin", request.fields.endText)
+                );
+            }
+
+            if (dateProblems.length > 0) {
                 review("Inicio o fin ausentes o ilegibles.");
+
+                answerRequest(
+                    request,
+                    dateProblems,
+                    "fechas ausentes o ilegibles"
+                );
+
                 return;
             }
 
             if (request.start > request.end) {
                 review("La fecha de inicio es posterior al fin.");
+
+                answerRequest(
+                    request,
+                    [
+                        "Las fechas no coinciden: la fecha de inicio (" +
+                        formatMonthHeader_(request.start) +
+                        ") es posterior a la fecha de fin (" +
+                        formatMonthHeader_(request.end) + ")."
+                    ],
+                    "inicio posterior al fin"
+                );
+
                 return;
             }
-
             const name = employeesByEmail.get(request.sender);
 
             if (!name) {
@@ -6049,7 +6353,8 @@ function processVacationEmails_(dryRun) {
         " | updated: " + summary.updated +
         " | unchanged: " + summary.unchanged +
         " | needs review: " + summary.review +
-        " | ignored (old): " + summary.ignored
+        " | ignored (old): " + summary.ignored +
+        " | replies: " + summary.replied
     );
 
     return summary;

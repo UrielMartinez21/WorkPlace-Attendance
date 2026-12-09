@@ -30,7 +30,7 @@ Este documento describe la versión **`v10.js`**, la última de la carpeta. Se u
 | Servicio avanzado | **Google Chat API v1**, con identificador `Chat`. |
 | Manifiesto | `appsscript.json` con los permisos (scopes) de Chat, Sheets, correo, calendario y `script.external_request`. |
 | Webhook de Chat | Para el aviso diario. Ver sección 15. |
-| Gmail | Para registrar vacaciones desde correos. Pide el permiso `gmail.readonly` (lectura de todo el buzón de la cuenta que ejecuta el script). Ver sección 16. |
+| Gmail | Para registrar vacaciones desde correos y responder en el hilo. Pide el permiso `https://mail.google.com/` (acceso completo al buzón de la cuenta que ejecuta el script), que es el que exige Apps Script para responder correos. Ver sección 16. |
 | Calendario de festivos | `importHolidays` usa los calendarios públicos de festivos de Google. Pide permiso la primera vez. |
 | Navegador | Acceso a [script.google.com](https://script.google.com). |
 
@@ -100,7 +100,8 @@ Si algo falla, abre **Registro de ejecución** para ver el mensaje (sección 11)
 | `runDailyAttendance` | Procesa siempre el día de hoy e ignora `Config!B2`. No hace nada en sábado ni domingo. No publica en Chat. | Es la función del activador de asistencia. |
 | `postDailyNotice` | Publica el aviso de hoy en el grupo de Chat. Es independiente de la asistencia. No hace nada en sábado ni domingo. Antes de publicar actualiza la pestaña `Vacations` (columna `Progress` y colores) y elimina las vacaciones vencidas. | Es la función del activador del aviso. También sirve para autorizar el permiso y probar el mensaje. |
 | `previewVacationEmails` | Simulación: lee los correos `Solicitud de vacaciones` de los últimos 14 días y muestra en el registro qué haría, sin escribir nada en la hoja. | Para probar la lectura de correos antes de registrar. |
-| `registerVacationsFromEmail` | Registra o actualiza en `Vacations` las vacaciones pedidas por correo (sección 16). | A mano, o en un activador cada 15 a 30 minutos cuando ya valides la simulación. |
+| `sendTestInvalidRequestReply` | Te envía a ti un ejemplo de la respuesta automática por fechas incorrectas, para ver su formato. No escribe a empleados ni toca la hoja. | Para revisar el diseño del correo (sección 16). |
+| `registerVacationsFromEmail` | Registra o actualiza en `Vacations` las vacaciones pedidas por correo y, si `Config!B10` es `YES`, responde en el hilo a las solicitudes con fechas incorrectas (sección 16). | A mano, o en un activador cada 15 a 30 minutos cuando ya valides la simulación. |
 | `refreshDashboard` | Reconstruye los datos y fórmulas del dashboard. | Casi nunca: ambas ejecuciones de asistencia ya lo hacen. Los filtros funcionan solos. |
 | `applyAttendanceFormatting` | Vuelve a pintar las filas de `Attendance` según su estado. | Solo si los colores se desordenaron. |
 
@@ -175,9 +176,10 @@ Las fechas que se capturan a mano usan el mismo formato legible en todas las pes
 | `B6` | Correos del reporte, separados por coma o punto y coma. Vacía = no se envía. | Texto |
 | `B8` | Correos de RH que confirman las vacaciones (`HR Emails`), separados por coma o punto y coma. Por defecto `beneficiosgch@s4learning.com`. Ver sección 16. | Texto |
 | `B9` | Frases con las que RH confirma el registro (`HR Confirmation Phrases`), separadas por punto y coma. Por defecto `registradas correctamente en el sistema`. | Texto |
+| `B10` | Responder en el hilo cuando las fechas de una solicitud no coinciden (`Reply To Invalid Requests`): `YES` o `NO`. Por defecto `YES`. | Texto |
 | `B7` | Empleados exentos de reportar asistencia (`Exempt Employees`). Vacía = nadie está exento. | Nombres separados por coma, punto y coma o salto de línea |
 
-Las celdas `B2:B9` se fuerzan a formato texto para que Sheets no convierta la fecha ni la hora.
+Las celdas `B2:B10` se fuerzan a formato texto para que Sheets no convierta la fecha ni la hora.
 
 **Lista de áreas (`C2:C50`).** La columna `C` (encabezado `Areas`) guarda las áreas disponibles, una por celda. Alimenta la lista desplegable de `Employees!E`. Escríbelas a mano; el script solo crea el encabezado.
 
@@ -475,7 +477,7 @@ Google Chat no permite publicar con la API desde una cuenta de usuario sin crear
 2. En Apps Script, ve a *Configuración del proyecto → Propiedades de la secuencia de comandos* y añade:
    - Propiedad: `CHAT_WEBHOOK_URL`
    - Valor: la URL completa del webhook.
-3. Copia `v10.js` y `appsscript.json` al proyecto. El manifiesto debe incluir el scope `https://www.googleapis.com/auth/script.external_request` (y `gmail.readonly` si usas la sección 16).
+3. Copia `v10.js` y `appsscript.json` al proyecto. El manifiesto debe incluir el scope `https://www.googleapis.com/auth/script.external_request` (y `https://mail.google.com/` si usas la sección 16).
 4. Ejecuta `postDailyNotice` a mano y acepta el permiso nuevo. Esa función publica el aviso de hoy y sirve de prueba.
 5. Crea un activador diario para `postDailyNotice` (sección 10).
 
@@ -523,8 +525,8 @@ Las etiquetas se leen sin importar mayúsculas, acentos, negritas ni viñetas (e
 ### Validaciones
 | Qué | Resultado |
 |---|---|
-| Falta el inicio o el fin, o no se entienden | No se registra. Queda en el registro como `NEEDS REVIEW` |
-| El inicio es posterior al fin | No se registra (`NEEDS REVIEW`) |
+| Falta el inicio o el fin, o no se entienden | No se registra (`NEEDS REVIEW`) y se responde en el hilo (ver abajo) |
+| El inicio es posterior al fin | No se registra (`NEEDS REVIEW`) y se responde en el hilo (ver abajo) |
 | Remitente sin empleado en `Employees!G` | No se registra (`NEEDS REVIEW`) |
 | El regreso no es el siguiente día hábil después del fin | Se registra con nota `⚠` |
 | El total no coincide con los días hábiles (lunes a viernes) entre inicio y fin | Se registra con nota `⚠`. No descuenta festivos |
@@ -532,6 +534,28 @@ Las etiquetas se leen sin importar mayúsculas, acentos, negritas ni viñetas (e
 | Falta la confirmación de RH | `PENDIENTE` con nota `⚠` |
 | El fin ya está vencido para la limpieza (`VACATION_RETENTION_MONTHS`) | Se ignora, para no recrear filas que la limpieza elimina |
 
+### Respuesta automática por fechas incorrectas
+
+Si la solicitud no se puede registrar por sus fechas, el script responde en el mismo hilo, solo a quien la envió. La respuesta enumera el problema y recuerda la estructura esperada. Casos:
+
+| Caso | Línea que aparece en la respuesta |
+|---|---|
+| Falta la etiqueta o está vacía (`Inicio de vacaciones:` sin fecha) | `Falta la fecha de inicio.` / `Falta la fecha de fin.` |
+| La fecha no se entiende | `No se entiende la fecha de fin ("el lunes que viene").` |
+| El inicio es posterior al fin | `Las fechas no coinciden: la fecha de inicio (11/01/2027) es posterior a la fecha de fin (04/01/2027).` |
+
+Si faltan las dos, la respuesta lista las dos.
+
+- **Mensaje sin ninguna etiqueta.** Un mensaje nuevo (asunto sin `Re:`) de un empleado conocido, con el asunto `Solicitud de vacaciones` pero sin las etiquetas de fecha, se trata como solicitud incompleta y recibe respuesta. Las respuestas con `Re:` (del jefe, de RH o de otros empleados) no se consideran solicitudes.
+- **Solo en `registerVacationsFromEmail`.** La simulación no envía nada: escribe `REPLY to ...` en el registro.
+- **Una vez por solicitud.** El mensaje lleva una marca (`[Aviso automático: solicitud de vacaciones con fechas incorrectas]`). Si el hilo ya contiene una respuesta con esa marca posterior a la solicitud, no vuelve a responder. Una corrección enviada después es una solicitud nueva y se evalúa por separado.
+- **Solo a empleados conocidos** (correo en `Employees!G`). Un remitente desconocido solo queda en `NEEDS REVIEW`, o ni siquiera se considera solicitud si no trae etiquetas.
+- **Interruptor:** `Config!B10` (`YES` o `NO`, con la etiqueta `Reply To Invalid Requests` en `A10`). Si `A10` tiene otra etiqueta, las respuestas quedan desactivadas.
+- **Límite:** 10 respuestas por ejecución (`ATTENDANCE.vacationEmail.maxAutoReplies`).
+- **Formato.** La respuesta es un correo HTML con el mismo estilo que el reporte de asistencia: encabezado azul ("No pudimos registrar tu solicitud"), cada problema en un recuadro rojo con ⚠️, una sección "📝 Cómo corregirla" con la estructura de ejemplo en una tabla, y un pie con la marca. Lleva también una versión de texto plano para clientes que no muestran HTML.
+- **Vista previa.** Ejecuta `sendTestInvalidRequestReply` para recibir un ejemplo en tu propio correo (asunto `[PRUEBA] Respuesta automática de vacaciones`), sin escribir a ningún empleado ni tocar la hoja. Pide el permiso `userinfo.email` para conocer tu dirección.
+- La respuesta sale de la cuenta que ejecuta el script, con el nombre "Control de asistencia".
+- Otras inconsistencias (regreso o total que no coinciden, traslape) no se responden: quedan como notas `⚠` en `Vacations`.
 ### Cómo usarlo
 1. Copia `v10.js` y `appsscript.json` y ejecuta `setupAttendanceTracker`. Crea `Employees!G`, `Vacations!F:G` y `Config!B8:B9`.
 2. Captura el correo de cada empleado en `Employees!G`.
@@ -545,5 +569,5 @@ Las etiquetas se leen sin importar mayúsculas, acentos, negritas ni viñetas (e
 - Si RH confirma con un correo nuevo en lugar de responder el hilo, no se vincula y la solicitud queda `PENDIENTE`.
 - Una corrección de fechas se registra como una solicitud nueva (y avisa del traslape): el script no puede saber si reemplaza a la anterior.
 - Las confirmaciones solo se aceptan de los correos de `Config!B8`. Un remitente puede aparecer falsificado en algunos casos.
-- El permiso `gmail.readonly` da lectura a todo el buzón de la cuenta que ejecuta el script. Conviene usar una cuenta dedicada.
+- El permiso `https://mail.google.com/` da acceso completo al buzón de la cuenta que ejecuta el script (leer, enviar y borrar). El script solo lee y responde, pero conviene usar una cuenta dedicada.
 - El total de días no descuenta festivos.
