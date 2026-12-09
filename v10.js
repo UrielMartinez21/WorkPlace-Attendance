@@ -116,6 +116,16 @@ const ATTENDANCE = {
 
     defaultCutoff: "09:15",
 
+    // Solicitudes de vacaciones por correo (Gmail). Los correos de RH y
+    // las frases de confirmacion se capturan en Config!B8 y Config!B9.
+    vacationEmail: {
+        subject: "Solicitud de vacaciones",
+        lookbackDays: 14,
+        defaultHrEmails: "beneficiosgch@s4learning.com",
+        defaultConfirmationPhrases:
+            "registradas correctamente en el sistema"
+    },
+
     // Formato de las fechas que se capturan a mano (Vacations,
     // WhatsApp, Holidays) y de los cumpleanos (Employees). Los
     // nombres del dia y del mes salen en el idioma de la hoja.
@@ -243,7 +253,7 @@ function setupAttendanceTracker() {
     // Forzar formato texto en cada ejecución para
     // evitar que Sheets convierta la fecha (B2) o
     // la hora (B5) a otro tipo de dato.
-    config.getRange("B2:B7")
+    config.getRange("B2:B9")
         .setNumberFormat("@");
 
     if (config.getLastRow() === 0) {
@@ -285,6 +295,47 @@ function setupAttendanceTracker() {
             .setValue("Exempt Employees");
     }
 
+    // Solicitudes de vacaciones por correo: correos de RH que
+    // confirman (separados por coma o punto y coma) y frases que
+    // confirman el registro (separadas por punto y coma). Solo se
+    // escriben si estan vacios.
+    if (!config.getRange("A8").getValue()) {
+        config.getRange("A8").setValue("HR Emails");
+    }
+
+    if (!config.getRange("B8").getValue()) {
+        config.getRange("B8")
+            .setValue(ATTENDANCE.vacationEmail.defaultHrEmails);
+    }
+
+    if (!config.getRange("A9").getValue()) {
+        config.getRange("A9").setValue("HR Confirmation Phrases");
+    }
+
+    if (!config.getRange("B9").getValue()) {
+        config.getRange("B9").setValue(
+            ATTENDANCE.vacationEmail.defaultConfirmationPhrases
+        );
+    }
+
+    // Si A8 o A9 ya tenian otro contenido, el setup no lo
+    // sobrescribe: se avisa para que lo cambies a mano.
+    [
+        ["A8", "HR Emails", "B8"],
+        ["A9", "HR Confirmation Phrases", "B9"]
+    ].forEach(([cell, label, valueCell]) => {
+        const current = String(config.getRange(cell).getValue());
+
+        if (normalizeText_(current) !== normalizeText_(label)) {
+            console.warn(
+                "Config!" + cell + " contains \"" + current +
+                "\" and was not changed. Rename it to \"" + label +
+                "\" and use " + valueCell + " for the value, " +
+                "otherwise the vacation email registration will not run."
+            );
+        }
+    });
+
     // Lista de areas (Config!C2:C50). Alimenta la lista
     // desplegable de Employees!E. Se escriben a mano, una por
     // celda. Solo se agrega el encabezado.
@@ -302,22 +353,23 @@ function setupAttendanceTracker() {
         employees.getRange("A:A")
             .setNumberFormat("@");
 
-        employees.getRange("A1:F1").setValues([[
+        employees.getRange("A1:G1").setValues([[
             "Google Chat User ID",
             "Employee Name",
             "Active",
             "Country",
             "Area",
-            "Birthday"
+            "Birthday",
+            "Email"
         ]]);
     }
 
     // Hojas creadas con versiones anteriores no tienen las
-    // columnas Area y Birthday. Se agregan sin tocar los datos.
-    if (employees.getMaxColumns() < 6) {
+    // columnas Area, Birthday y Email. Se agregan sin tocar los datos.
+    if (employees.getMaxColumns() < 7) {
         employees.insertColumnsAfter(
             employees.getMaxColumns(),
-            6 - employees.getMaxColumns()
+            7 - employees.getMaxColumns()
         );
     }
 
@@ -327,6 +379,12 @@ function setupAttendanceTracker() {
 
     if (!employees.getRange("F1").getValue()) {
         employees.getRange("F1").setValue("Birthday");
+    }
+
+    // Email del empleado: identifica al remitente de las solicitudes
+    // de vacaciones por correo. Se captura a mano.
+    if (!employees.getRange("G1").getValue()) {
+        employees.getRange("G1").setValue("Email");
     }
 
     // Cumpleanos: la validacion de tipo fecha muestra el selector
@@ -556,6 +614,7 @@ function setupAttendanceTracker() {
     employees.setColumnWidth(4, 110);
     employees.setColumnWidth(5, 200);
     employees.setColumnWidth(6, 130);
+    employees.setColumnWidth(7, 280);
 
     report.setColumnWidth(1, 120);
     report.setColumnWidth(2, 270);
@@ -569,6 +628,8 @@ function setupAttendanceTracker() {
     vacations.setColumnWidth(3, 170);
     vacations.setColumnWidth(4, 130);
     vacations.setColumnWidth(5, 150);
+    vacations.setColumnWidth(6, 220);
+    vacations.setColumnWidth(7, 380);
 
     holidays.setColumnWidth(1, 130);
     holidays.setColumnWidth(2, 110);
@@ -615,19 +676,24 @@ function setupAttendanceTracker() {
 //     -               -> PENDIENTE o RECHAZADO
 //     REVISAR FECHAS  -> fechas ilegibles
 function formatVacationsSheet_(sheet) {
-    // Hojas anteriores no tienen la columna E.
-    if (sheet.getMaxColumns() < 5) {
+    // Hojas anteriores no tienen las columnas E, F y G.
+    if (sheet.getMaxColumns() < 7) {
         sheet.insertColumnsAfter(
             sheet.getMaxColumns(),
-            5 - sheet.getMaxColumns()
+            7 - sheet.getMaxColumns()
         );
     }
 
     sheet.getRange("E1").setValue("Progress");
 
-    // El encabezado nuevo toma el formato del de la columna D.
+    // F "Source": enlace al hilo de Gmail de donde salio la fila.
+    // G "Notes": avisos de la revision de la solicitud.
+    sheet.getRange("F1").setValue("Source");
+    sheet.getRange("G1").setValue("Notes");
+
+    // Los encabezados nuevos toman el formato del de la columna D.
     sheet.getRange("D1").copyTo(
-        sheet.getRange("E1"),
+        sheet.getRange("E1:G1"),
         SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
         false
     );
@@ -739,7 +805,9 @@ function formatVacationsSheet_(sheet) {
     // Colores con reglas condicionales. Las reglas propias de
     // esta pestana (mismos rangos) se reemplazan en cada ejecucion;
     // cualquier otra regla que hayas agregado se conserva.
-    const owned = ["A2:E1000", "A2:C1000", "D2:D1000", "E2:E1000"];
+    const owned = [
+        "A2:G1000", "A2:E1000", "A2:C1000", "D2:D1000", "E2:E1000"
+    ];
 
     const kept = sheet.getConditionalFormatRules().filter(rule =>
         !rule.getRanges().some(range =>
@@ -792,7 +860,7 @@ function formatVacationsSheet_(sheet) {
                 '=AND($A2<>"",ISEVEN(ROW()))'
             )
             .setBackground("#F8FAFC")
-            .setRanges([sheet.getRange("A2:E1000")])
+            .setRanges([sheet.getRange("A2:G1000")])
             .build()
     ];
 
@@ -955,16 +1023,28 @@ function purgeExpiredVacations_(sheet, today, timezone) {
     const range = sheet.getRange(2, 1, lastRow - 1, 4);
     const rows = range.getValues();
 
+    // Columnas F (Source) y G (Notes): se mueven junto con su fila.
+    const hasExtra = sheet.getMaxColumns() >= 7;
+
+    const extra = hasExtra
+        ? sheet.getRange(2, 6, lastRow - 1, 2).getValues()
+        : [];
+
     const kept = [];
+    const keptExtra = [];
     const removed = [];
 
-    rows.forEach(row => {
+    rows.forEach((row, index) => {
         const end = toDateString_(row[2], timezone);
 
         if (isValidDateString_(end) && end < cutoff) {
             removed.push(row);
         } else {
             kept.push(row);
+
+            if (hasExtra) {
+                keptExtra.push(extra[index]);
+            }
         }
     });
 
@@ -987,6 +1067,10 @@ function purgeExpiredVacations_(sheet, today, timezone) {
 
     if (kept.length > 0) {
         sheet.getRange(2, 1, kept.length, 4).setValues(kept);
+
+        if (hasExtra) {
+            sheet.getRange(2, 6, kept.length, 2).setValues(keptExtra);
+        }
     }
 
     sheet.getRange(
@@ -995,6 +1079,15 @@ function purgeExpiredVacations_(sheet, today, timezone) {
         removed.length,
         4
     ).clearContent();
+
+    if (hasExtra) {
+        sheet.getRange(
+            2 + kept.length,
+            6,
+            removed.length,
+            2
+        ).clearContent();
+    }
 
     SpreadsheetApp.flush();
 
@@ -2617,7 +2710,7 @@ function parseAssignmentDate_(value) {
     let year;
 
     let match = normalized.match(
-        /^(\d{1,2}) de ([a-z]+) de (\d{4})$/
+        /^(\d{1,2}) de ([a-z]+) del? (\d{4})$/
     );
 
     if (match) {
@@ -5264,3 +5357,700 @@ function refreshDashboard_() {
     );
 }
 
+// ========================================
+// 25. VACATION REQUESTS FROM GMAIL
+// ========================================
+
+// Lee en Gmail los correos "Solicitud de vacaciones" de los
+// ultimos ATTENDANCE.vacationEmail.lookbackDays dias y los refleja
+// en la pestana Vacations.
+//
+//   - Cada MENSAJE de solicitud es una solicitud distinta, aunque
+//     Gmail agrupe varias en un mismo hilo (mismo asunto).
+//   - Identidad de una vacacion: empleado + fecha de inicio +
+//     fecha de fin. Si ya existe esa fila se actualiza; si no, se
+//     crea. Procesar el mismo correo varias veces no duplica nada.
+//   - El empleado se identifica por el correo del remitente
+//     (Employees!G).
+//   - Estado: PENDIENTE al llegar la solicitud, APROBADO cuando
+//     alguien de RH (Config!B8) responde en el hilo con una frase
+//     de Config!B9. Solo cambia de PENDIENTE a APROBADO; nunca
+//     toca una fila con otro estado.
+//   - Una solicitud sin fechas validas o sin empleado reconocido
+//     no se registra: queda en el registro como "NEEDS REVIEW".
+//   - Si una solicitud se traslapa con otra del mismo empleado se
+//     registran ambas y se deja una nota.
+//   - No registra solicitudes cuyo fin ya esta vencido para la
+//     limpieza (VACATION_RETENTION_MONTHS), para no recrear filas
+//     que la limpieza elimino.
+
+// Simulacion: lee los correos y muestra en el registro que haria,
+// sin escribir nada en la hoja.
+function previewVacationEmails() {
+    processVacationEmails_(true);
+}
+
+
+// Registra las vacaciones en la pestana Vacations.
+function registerVacationsFromEmail() {
+    const lock = LockService.getScriptLock();
+
+    if (!lock.tryLock(10000)) {
+        throw new Error(
+            "Another attendance execution is running."
+        );
+    }
+
+    try {
+        processVacationEmails_(false);
+    } finally {
+        lock.releaseLock();
+    }
+}
+
+
+// "Nombre Apellido <a@b.com>" -> "a@b.com"
+function extractEmailAddress_(from) {
+    const match = String(from).match(/<([^>]+)>/);
+
+    return (match ? match[1] : String(from)).trim().toLowerCase();
+}
+
+
+// Separa el texto escrito en un correo del texto citado (el
+// historial de la conversacion). Devuelve { own, quoted }.
+function splitQuotedText_(body) {
+    const lines = String(body).split(/\r?\n/);
+
+    const markers = [
+        /^\s*>/,
+        /^\s*(de|from)\s*:/i,
+        /^\s*-{2,}\s*(mensaje original|original message|mensaje reenviado|forwarded message)/i,
+        /^\s*_{10,}\s*$/
+    ];
+
+    // "El lun, 4 ene 2027, Ana <a@b.com> escribió:" / "On ... wrote:"
+    // (a veces partido en dos lineas).
+    const attribution = /^\s*(el|on)\s.+(escribi[oó]|wrote)\s*:?\s*$/i;
+
+    let cut = lines.length;
+
+    for (let i = 0; i < lines.length; i++) {
+        const joined = (lines[i] + " " + (lines[i + 1] || "")).trim();
+
+        if (
+            markers.some(marker => marker.test(lines[i])) ||
+            attribution.test(lines[i]) ||
+            attribution.test(joined)
+        ) {
+            cut = i;
+            break;
+        }
+    }
+
+    return {
+        own: lines.slice(0, cut).join("\n"),
+        quoted: lines.slice(cut).join("\n")
+    };
+}
+
+
+// Lee los campos de una solicitud: "Inicio de vacaciones: ...",
+// "Fin de vacaciones: ...", "Regreso de vacaciones: ...",
+// "Total: ...". Si un campo se repite, se queda con el primero.
+function parseVacationFields_(text) {
+    const keys = {
+        "inicio de vacaciones": "startText",
+        "fin de vacaciones": "endText",
+        "regreso de vacaciones": "returnText",
+        "total": "totalText"
+    };
+
+    const fields = {};
+
+    String(text).split(/\r?\n/).forEach(rawLine => {
+        const line = rawLine.replace(/^[\s>]+/, "");
+        const index = line.indexOf(":");
+
+        if (index < 0) return;
+
+        // Quita negritas y vinetas ("* ", "• ", "- ", "1. ") antes
+        // de la etiqueta: Gmail convierte las listas del correo en
+        // lineas con vineta en el texto plano.
+        const label = normalizeText_(
+            line.slice(0, index).replace(/[*_]/g, "")
+        ).replace(/^[^a-z]+/, "");
+
+        const key = keys[label];
+
+        if (key && !(key in fields)) {
+            fields[key] = line.slice(index + 1)
+                .replace(/[*_]/g, "")
+                .trim();
+        }
+    });
+
+    return fields;
+}
+
+
+// Dias de lunes a viernes entre dos fechas YYYY-MM-DD, inclusive.
+function countWeekdays_(start, end) {
+    let count = 0;
+
+    for (
+        let day = start;
+        day <= end;
+        day = addDays_(day, 1)
+    ) {
+        const weekday = new Date(day + "T12:00:00Z").getUTCDay();
+
+        if (weekday !== 0 && weekday !== 6) count++;
+    }
+
+    return count;
+}
+
+
+function processVacationEmails_(dryRun) {
+    const mode = dryRun ? "[PREVIEW] " : "";
+
+    const ss = getAttendanceSpreadsheet_();
+
+    const config = ss.getSheetByName(ATTENDANCE.sheets.config);
+
+    const employeeSheet = ss.getSheetByName(
+        ATTENDANCE.sheets.employees
+    );
+
+    const vacationSheet = ss.getSheetByName(
+        ATTENDANCE.sheets.vacations
+    );
+
+    if (!config || !employeeSheet || !vacationSheet) {
+        throw new Error(
+            "Missing required tabs. " +
+            "Run setupAttendanceTracker() first."
+        );
+    }
+
+    if (
+        employeeSheet.getMaxColumns() < 7 ||
+        vacationSheet.getMaxColumns() < 7
+    ) {
+        throw new Error(
+            "Employees!G (Email) or Vacations!F:G are missing. " +
+            "Run setupAttendanceTracker() first."
+        );
+    }
+
+    const settings = ATTENDANCE.vacationEmail;
+    const timezone = ss.getSpreadsheetTimeZone();
+
+    // Config!A8 y A9 deben ser las etiquetas esperadas: si tienen otro
+    // contenido, B8 y B9 no son los correos de RH ni las frases.
+    if (
+        normalizeText_(config.getRange("A8").getDisplayValue()) !==
+            "hr emails" ||
+        normalizeText_(config.getRange("A9").getDisplayValue()) !==
+            "hr confirmation phrases"
+    ) {
+        throw new Error(
+            "Config!A8 must say \"HR Emails\" (HR email in B8) and " +
+            "Config!A9 must say \"HR Confirmation Phrases\" " +
+            "(phrases in B9)."
+        );
+    }
+
+    // Correos de RH y frases de confirmacion (Config!B8, B9).
+    const hrEmails = new Set(
+        String(config.getRange("B8").getDisplayValue())
+            .split(/[,;\s]+/)
+            .map(email => email.trim().toLowerCase())
+            .filter(Boolean)
+    );
+
+    const phrases = String(config.getRange("B9").getDisplayValue())
+        .split(/[;\n]+/)
+        .map(phrase => normalizeText_(phrase))
+        .filter(Boolean);
+
+    if (hrEmails.size === 0 || phrases.length === 0) {
+        throw new Error(
+            "Config!B8 (HR Emails) and Config!B9 " +
+            "(HR Confirmation Phrases) are required."
+        );
+    }
+
+    // Empleado por correo (Employees!G).
+    const employeesByEmail = new Map();
+
+    if (employeeSheet.getLastRow() > 1) {
+        employeeSheet
+            .getRange(2, 1, employeeSheet.getLastRow() - 1, 7)
+            .getValues()
+            .forEach(row => {
+                const email = String(row[6]).trim().toLowerCase();
+                const name = String(row[1]).trim();
+
+                if (email && name) {
+                    employeesByEmail.set(email, name);
+                }
+            });
+    }
+
+    // Filas actuales de Vacations.
+    const lastRow = vacationSheet.getLastRow();
+
+    const mainValues = lastRow >= 2
+        ? vacationSheet.getRange(2, 1, lastRow - 1, 4).getValues()
+        : [];
+
+    const extraValues = lastRow >= 2
+        ? vacationSheet.getRange(2, 6, lastRow - 1, 2).getValues()
+        : [];
+
+    const rows = mainValues.map((row, index) => ({
+        sheetRow: index + 2,
+        name: String(row[0]).trim(),
+        start: parseAssignmentDate_(row[1]),
+        end: parseAssignmentDate_(row[2]),
+        status: String(row[3]).trim(),
+        source: String(extraValues[index][0]).trim(),
+        notes: String(extraValues[index][1]).trim(),
+        blank: row.every(value => String(value).trim() === "")
+    }));
+
+    const today = Utilities.formatDate(
+        new Date(),
+        ATTENDANCE.timezone,
+        "yyyy-MM-dd"
+    );
+
+    const retentionCutoff = subtractMonths_(
+        today,
+        VACATION_RETENTION_MONTHS
+    );
+
+    // ---------- Correos ----------
+    const query =
+        'subject:"' + settings.subject + '" newer_than:' +
+        settings.lookbackDays + "d";
+
+    const subjectKey = normalizeText_(settings.subject);
+
+    const threads = [];
+
+    for (let start = 0; start < 500; start += 100) {
+        const page = GmailApp.search(query, start, 100);
+
+        threads.push(...page);
+
+        if (page.length < 100) break;
+    }
+
+    console.log(
+        mode + "VACATION EMAILS | query: " + query +
+        " | threads: " + threads.length
+    );
+
+    const summary = {
+        created: 0, updated: 0, unchanged: 0,
+        review: 0, ignored: 0
+    };
+
+    const isPending = status =>
+        ["", "pendiente", "pending"].includes(normalizeText_(status));
+
+    threads.forEach(thread => {
+        const requests = [];
+        const confirmations = [];
+
+        console.log(
+            mode + "THREAD | messages: " +
+            thread.getMessageCount() + " | " + thread.getPermalink()
+        );
+
+        // Los mensajes vienen en orden cronologico.
+        thread.getMessages().forEach(message => {
+            if (
+                !normalizeText_(message.getSubject())
+                    .includes(subjectKey)
+            ) {
+                return;
+            }
+
+            const sender = extractEmailAddress_(message.getFrom());
+            const text = splitQuotedText_(message.getPlainBody());
+
+            // Confirmacion de RH: remitente de RH y frase en lo que
+            // escribio (no en el texto citado).
+            if (hrEmails.has(sender)) {
+                const own = normalizeText_(text.own);
+
+                if (phrases.some(phrase => own.includes(phrase))) {
+                    confirmations.push({
+                        date: message.getDate(),
+                        quoted: parseVacationFields_(text.quoted)
+                    });
+                }
+
+                return;
+            }
+
+            // Solicitud: el mensaje trae las fechas en lo que
+            // escribio el remitente (no en el texto citado).
+            const fields = parseVacationFields_(text.own);
+
+            if (fields.startText || fields.endText) {
+                requests.push({
+                    date: message.getDate(),
+                    sender: sender,
+                    fields: fields,
+                    start: parseAssignmentDate_(fields.startText || ""),
+                    end: parseAssignmentDate_(fields.endText || "")
+                });
+
+            } else if (dryRun) {
+                // Ayuda a diagnosticar por que un correo no se
+                // reconocio como solicitud.
+                console.log(
+                    mode + "NOT RECOGNIZED | from: " + sender +
+                    " | text: " +
+                    text.own.replace(/\s+/g, " ").trim().slice(0, 240)
+                );
+            }
+        });
+
+        // Confirmacion -> solicitud. Si la confirmacion cita las
+        // fechas, se usa la solicitud que coincide; si no cita
+        // nada, la ultima solicitud anterior a ella.
+        const confirmed = new Set();
+
+        confirmations.forEach(confirmation => {
+            const candidates = requests
+                .map((request, index) => ({ request, index }))
+                .filter(item =>
+                    item.request.date.getTime() <
+                    confirmation.date.getTime()
+                );
+
+            if (candidates.length === 0) return;
+
+            const quotedStart = parseAssignmentDate_(
+                confirmation.quoted.startText || ""
+            );
+
+            const quotedEnd = parseAssignmentDate_(
+                confirmation.quoted.endText || ""
+            );
+
+            let target = null;
+
+            if (quotedStart && quotedEnd) {
+                const matches = candidates.filter(item =>
+                    item.request.start === quotedStart &&
+                    item.request.end === quotedEnd
+                );
+
+                target = matches.length > 0
+                    ? matches[matches.length - 1]
+                    : null;
+
+            } else {
+                target = candidates[candidates.length - 1];
+            }
+
+            if (target) {
+                confirmed.add(target.index);
+            } else {
+                console.warn(
+                    mode + "NEEDS REVIEW | RH confirmation does not " +
+                    "match any request | " + thread.getPermalink()
+                );
+            }
+        });
+
+        requests.forEach((request, requestIndex) => {
+            const tag =
+                request.sender + " | " +
+                (request.start || "?") + " -> " + (request.end || "?");
+
+            const review = reason => {
+                summary.review++;
+
+                console.warn(
+                    mode + "NEEDS REVIEW | " + tag + " | " +
+                    reason + " | " + thread.getPermalink()
+                );
+            };
+
+            // ---------- Validaciones ----------
+            if (!request.start || !request.end) {
+                review("Inicio o fin ausentes o ilegibles.");
+                return;
+            }
+
+            if (request.start > request.end) {
+                review("La fecha de inicio es posterior al fin.");
+                return;
+            }
+
+            const name = employeesByEmail.get(request.sender);
+
+            if (!name) {
+                review(
+                    "Remitente sin empleado (Employees!G): " +
+                    request.sender
+                );
+                return;
+            }
+
+            if (request.end < retentionCutoff) {
+                summary.ignored++;
+
+                console.log(
+                    mode + "IGNORED (ended before " + retentionCutoff +
+                    ") | " + name + " | " + request.start + " -> " +
+                    request.end
+                );
+                return;
+            }
+
+            const issues = [];
+
+            const expectedReturn = addBusinessDays_(request.end, 1);
+            const returnDate = parseAssignmentDate_(
+                request.fields.returnText || ""
+            );
+
+            if (!returnDate) {
+                issues.push("Falta la fecha de regreso.");
+            } else if (returnDate !== expectedReturn) {
+                issues.push(
+                    "El regreso no coincide (esperado " +
+                    formatMonthHeader_(expectedReturn) + ")."
+                );
+            }
+
+            const expectedTotal = countWeekdays_(
+                request.start,
+                request.end
+            );
+
+            const totalMatch = String(
+                request.fields.totalText || ""
+            ).match(/\d+/);
+
+            if (!totalMatch) {
+                issues.push("Falta el total de dias.");
+            } else if (Number(totalMatch[0]) !== expectedTotal) {
+                issues.push(
+                    "El total no coincide (calculado " +
+                    expectedTotal + ")."
+                );
+            }
+
+            // ---------- Fila existente ----------
+            const key = normalizeText_(name);
+
+            const sameEmployee = rows.filter(info =>
+                !info.blank && normalizeText_(info.name) === key
+            );
+
+            const existing = sameEmployee.find(info =>
+                info.start === request.start &&
+                info.end === request.end
+            );
+
+            const overlaps = sameEmployee.filter(info =>
+                info !== existing &&
+                info.start && info.end &&
+                info.start <= request.end &&
+                info.end >= request.start &&
+                !["rechazado", "rejected"].includes(
+                    normalizeText_(info.status)
+                )
+            );
+
+            overlaps.forEach(info =>
+                issues.push(
+                    "Se traslapa con otra solicitud (" +
+                    formatMonthHeader_(info.start) + " al " +
+                    formatMonthHeader_(info.end) + ")."
+                )
+            );
+
+            const isConfirmed = confirmed.has(requestIndex);
+
+            const status = existing
+                ? (isConfirmed && isPending(existing.status)
+                    ? "APROBADO"
+                    : existing.status)
+                : (isConfirmed ? "APROBADO" : "PENDIENTE");
+
+            if (isPending(status)) {
+                issues.unshift("Falta la confirmacion de RH.");
+            }
+
+            // RH confirmo pero la fila tiene otro estado final (por
+            // ejemplo, RECHAZADO puesto a mano): no se cambia.
+            if (
+                isConfirmed && existing &&
+                !isPending(existing.status) &&
+                !["aprobado", "approved"].includes(
+                    normalizeText_(existing.status)
+                )
+            ) {
+                issues.push(
+                    "RH confirmo, pero el estado es " +
+                    existing.status + "."
+                );
+            }
+
+            // Las notas del script empiezan con "⚠ ". Una nota que
+            // escribas tu (sin ese simbolo) nunca se sobrescribe.
+            const notes = issues.length > 0
+                ? "⚠ " + issues.join(" ")
+                : "";
+            const source = thread.getPermalink();
+
+            const describe =
+                name + " | " + request.start + " -> " + request.end +
+                " | " + (isConfirmed ? "confirmed by HR" : "no HR confirmation") +
+                (notes ? " | " + notes : "");
+
+            // ---------- Actualizar ----------
+            if (existing) {
+                const changes = [];
+
+                if (status !== existing.status) {
+                    changes.push("status " + existing.status +
+                        " -> " + status);
+                }
+
+                // Las notas solo se reescriben si estan vacias o las
+                // escribio el script (empiezan con "⚠").
+                const manageNotes =
+                    existing.notes === "" ||
+                    existing.notes.startsWith("⚠");
+
+                if (manageNotes && notes !== existing.notes) {
+                    changes.push("notes");
+                }
+
+                if (!existing.source) {
+                    changes.push("source");
+                }
+
+                if (changes.length === 0) {
+                    summary.unchanged++;
+
+                    console.log(mode + "UNCHANGED | " + describe);
+                    return;
+                }
+
+                summary.updated++;
+
+                console.log(
+                    mode + "UPDATE row " + existing.sheetRow + " (" +
+                    changes.join(", ") + ") | " + describe
+                );
+
+                if (!dryRun) {
+                    if (status !== existing.status) {
+                        vacationSheet
+                            .getRange(existing.sheetRow, 4)
+                            .setValue(status);
+                    }
+
+                    if (!existing.source) {
+                        vacationSheet
+                            .getRange(existing.sheetRow, 6)
+                            .setValue(source);
+                    }
+
+                    if (manageNotes && notes !== existing.notes) {
+                        vacationSheet
+                            .getRange(existing.sheetRow, 7)
+                            .setValue(notes);
+                    }
+                }
+
+                existing.status = status;
+                existing.source = existing.source || source;
+
+                if (manageNotes) existing.notes = notes;
+
+                return;
+            }
+
+            // ---------- Crear ----------
+            let free = rows.find(info => info.blank);
+
+            if (!free) {
+                if (rows.length + 2 > 1000) {
+                    review("Vacations esta llena (fila 1000).");
+                    return;
+                }
+
+                free = {
+                    sheetRow: rows.length + 2,
+                    blank: true
+                };
+
+                rows.push(free);
+            }
+
+            summary.created++;
+
+            console.log(
+                mode + "CREATE row " + free.sheetRow + " (" + status +
+                ") | " + describe
+            );
+
+            if (!dryRun) {
+                vacationSheet
+                    .getRange(free.sheetRow, 1, 1, 4)
+                    .setValues([[
+                        name,
+                        Utilities.parseDate(
+                            request.start, timezone, "yyyy-MM-dd"
+                        ),
+                        Utilities.parseDate(
+                            request.end, timezone, "yyyy-MM-dd"
+                        ),
+                        status
+                    ]]);
+
+                vacationSheet
+                    .getRange(free.sheetRow, 6, 1, 2)
+                    .setValues([[source, notes]]);
+            }
+
+            Object.assign(free, {
+                name: name,
+                start: request.start,
+                end: request.end,
+                status: status,
+                source: source,
+                notes: notes,
+                blank: false
+            });
+        });
+    });
+
+    if (!dryRun) {
+        SpreadsheetApp.flush();
+    }
+
+    console.log(
+        mode + "VACATION EMAILS DONE | created: " + summary.created +
+        " | updated: " + summary.updated +
+        " | unchanged: " + summary.unchanged +
+        " | needs review: " + summary.review +
+        " | ignored (old): " + summary.ignored
+    );
+
+    return summary;
+}

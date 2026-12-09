@@ -30,6 +30,7 @@ Este documento describe la versión **`v10.js`**, la última de la carpeta. Se u
 | Servicio avanzado | **Google Chat API v1**, con identificador `Chat`. |
 | Manifiesto | `appsscript.json` con los permisos (scopes) de Chat, Sheets, correo, calendario y `script.external_request`. |
 | Webhook de Chat | Para el aviso diario. Ver sección 15. |
+| Gmail | Para registrar vacaciones desde correos. Pide el permiso `gmail.readonly` (lectura de todo el buzón de la cuenta que ejecuta el script). Ver sección 16. |
 | Calendario de festivos | `importHolidays` usa los calendarios públicos de festivos de Google. Pide permiso la primera vez. |
 | Navegador | Acceso a [script.google.com](https://script.google.com). |
 
@@ -98,6 +99,8 @@ Si algo falla, abre **Registro de ejecución** para ver el mensaje (sección 11)
 | `runAttendanceForDate` | Procesa la fecha escrita en `Config!B2` (obligatoria). Acepta cualquier fecha, fines de semana incluidos. No publica en Chat. | Para corregir o recalcular un día pasado. |
 | `runDailyAttendance` | Procesa siempre el día de hoy e ignora `Config!B2`. No hace nada en sábado ni domingo. No publica en Chat. | Es la función del activador de asistencia. |
 | `postDailyNotice` | Publica el aviso de hoy en el grupo de Chat. Es independiente de la asistencia. No hace nada en sábado ni domingo. Antes de publicar actualiza la pestaña `Vacations` (columna `Progress` y colores) y elimina las vacaciones vencidas. | Es la función del activador del aviso. También sirve para autorizar el permiso y probar el mensaje. |
+| `previewVacationEmails` | Simulación: lee los correos `Solicitud de vacaciones` de los últimos 14 días y muestra en el registro qué haría, sin escribir nada en la hoja. | Para probar la lectura de correos antes de registrar. |
+| `registerVacationsFromEmail` | Registra o actualiza en `Vacations` las vacaciones pedidas por correo (sección 16). | A mano, o en un activador cada 15 a 30 minutos cuando ya valides la simulación. |
 | `refreshDashboard` | Reconstruye los datos y fórmulas del dashboard. | Casi nunca: ambas ejecuciones de asistencia ya lo hacen. Los filtros funcionan solos. |
 | `applyAttendanceFormatting` | Vuelve a pintar las filas de `Attendance` según su estado. | Solo si los colores se desordenaron. |
 
@@ -170,9 +173,11 @@ Las fechas que se capturan a mano usan el mismo formato legible en todas las pes
 | `B4` | Espacio de Chat que se lee. | `spaces/XXXX` |
 | `B5` | Hora límite. | `HH:mm`, sin segundos |
 | `B6` | Correos del reporte, separados por coma o punto y coma. Vacía = no se envía. | Texto |
+| `B8` | Correos de RH que confirman las vacaciones (`HR Emails`), separados por coma o punto y coma. Por defecto `beneficiosgch@s4learning.com`. Ver sección 16. | Texto |
+| `B9` | Frases con las que RH confirma el registro (`HR Confirmation Phrases`), separadas por punto y coma. Por defecto `registradas correctamente en el sistema`. | Texto |
 | `B7` | Empleados exentos de reportar asistencia (`Exempt Employees`). Vacía = nadie está exento. | Nombres separados por coma, punto y coma o salto de línea |
 
-Las celdas `B2:B7` se fuerzan a formato texto para que Sheets no convierta la fecha ni la hora.
+Las celdas `B2:B9` se fuerzan a formato texto para que Sheets no convierta la fecha ni la hora.
 
 **Lista de áreas (`C2:C50`).** La columna `C` (encabezado `Areas`) guarda las áreas disponibles, una por celda. Alimenta la lista desplegable de `Employees!E`. Escríbelas a mano; el script solo crea el encabezado.
 
@@ -186,11 +191,12 @@ Las celdas `B2:B7` se fuerzan a formato texto para que Sheets no convierta la fe
 
 ### `Employees`
 
-Columnas: `Google Chat User ID`, `Employee Name`, `Active`, `Country`, `Area`, `Birthday`.
+Columnas: `Google Chat User ID`, `Employee Name`, `Active`, `Country`, `Area`, `Birthday`, `Email`.
 
 - Los valores que cuentan como activo son vacío, `TRUE`, `YES`, `SI`, `SÍ` y `1`.
 - `Country` es `MX` o `CO` (lista desplegable). Vacío equivale a `MX`. Define qué festivos aplican al empleado.
 - `Area` es una lista desplegable con las áreas de `Config!C2:C50`. Solo se usa en el correo. Es opcional y la validación solo advierte. `importEmployeesFromChat` la deja vacía en los empleados nuevos.
+- `Email` es el correo del empleado. Se captura a mano y sirve para identificar al remitente de las solicitudes de vacaciones por correo (sección 16). `importEmployeesFromChat` la deja vacía.
 - `Birthday` es la fecha de cumpleaños, con selector de calendario (doble clic en la celda) y formato legible sin día de la semana, por ejemplo `15 mar 1990`. Solo cuentan el mes y el día, así que el año puede ser cualquiera. También se leen fechas escritas como `15/03/1990` o `15 de marzo de 1990`. Es opcional y la validación solo advierte. Una fecha ilegible deja una advertencia en el registro. Solo cuentan los empleados activos. Quien nació un 29 de febrero se felicita el 28 de febrero en los años no bisiestos.
 - No puede haber IDs repetidos: si los hay, la ejecución se detiene.
 
@@ -200,7 +206,7 @@ Columnas: `Date`, `Google Chat User ID`, `Employee`, `Status`, `First Check-in`,
 
 ### `Vacations`
 
-Columnas: `Employee`, `Start Date`, `End Date`, `Status` y `Progress`. Los encabezados están en inglés y los valores de `Status` y `Progress` en español.
+Columnas: `Employee`, `Start Date`, `End Date`, `Status`, `Progress`, `Source` y `Notes`. Los encabezados están en inglés y los valores de `Status` y `Progress` en español.
 
 - `Status` es una lista cerrada: `APROBADO`, `PENDIENTE`, `RECHAZADO`. Las filas con los valores antiguos en inglés (`APPROVED`, `PENDING`, `REJECTED`) se convierten solas a español al ejecutar `setupAttendanceTracker` o `postDailyNotice`. El script también reconoce `APPROVED` si alguien lo escribe.
 - Solo las filas `APROBADO` cuyo rango incluye la fecha procesada cuentan. Las demás se ignoran y el empleado sigue el flujo normal.
@@ -208,6 +214,7 @@ Columnas: `Employee`, `Start Date`, `End Date`, `Status` y `Progress`. Los encab
 - El empleado se relaciona **por nombre** con `Employees` (sin importar mayúsculas ni acentos). La columna `Employee` tiene lista desplegable con los nombres.
 - Una fila `APROBADO` con fechas inválidas o sin nombre **detiene** la ejecución e indica la fila. Si el nombre no existe en `Employees`, solo se registra una advertencia.
 - Esta pestaña también alimenta el aviso diario de Chat (sección 15).
+- **`Source` y `Notes`** (columnas F y G) las llena el registro por correo (sección 16): `Source` es el enlace al hilo de Gmail y `Notes` los avisos de la revisión. Las notas del script empiezan con `⚠`; una nota que escribas tú sin ese símbolo nunca se sobrescribe. La limpieza automática las mueve junto con su fila.
 - **`Progress`** (columna E) se calcula sola con una fórmula y se actualiza cada día. No se edita a mano: `setupAttendanceTracker` la reescribe.
 
   | Valor | Significado |
@@ -389,7 +396,7 @@ Los errores del aviso de Chat están en la sección 15.
 | `v7.js` | Detección flexible de mensajes y reporte de mensajes ignorados. |
 | `v8.js` | Reporte por correo (`Config!B6`). |
 | `v9.js` | Correo con diseño mejorado: resumen, tablas, retraso y botón. |
-| `v10.js` | `runDailyAttendance` (hoy, sin fines de semana) y `runAttendanceForDate` (fecha de `B2`). País por empleado y pestaña `Holidays` con estado `HOLIDAY`. Dashboard. Pestaña `WhatsApp` y aviso diario al grupo de Chat por webhook (`postDailyNotice`, con su propio activador). Empleados exentos en `Config!B7`. Columna `Birthday` en `Employees` con sección de cumpleaños en el correo y en el aviso de Chat. Columna `Area` en `Employees` (lista en `Config!C`) y área en la tablas de llegadas tarde, sin registro y vacaciones del correo (con país y etiquetas de color), que ahora incluye la sección "De vacaciones". |
+| `v10.js` | Registro de vacaciones desde Gmail (`previewVacationEmails`, `registerVacationsFromEmail`). `runDailyAttendance` (hoy, sin fines de semana) y `runAttendanceForDate` (fecha de `B2`). País por empleado y pestaña `Holidays` con estado `HOLIDAY`. Dashboard. Pestaña `WhatsApp` y aviso diario al grupo de Chat por webhook (`postDailyNotice`, con su propio activador). Empleados exentos en `Config!B7`. Columna `Birthday` en `Employees` con sección de cumpleaños en el correo y en el aviso de Chat. Columna `Area` en `Employees` (lista en `Config!C`) y área en la tablas de llegadas tarde, sin registro y vacaciones del correo (con país y etiquetas de color), que ahora incluye la sección "De vacaciones". |
 
 ---
 
@@ -468,7 +475,7 @@ Google Chat no permite publicar con la API desde una cuenta de usuario sin crear
 2. En Apps Script, ve a *Configuración del proyecto → Propiedades de la secuencia de comandos* y añade:
    - Propiedad: `CHAT_WEBHOOK_URL`
    - Valor: la URL completa del webhook.
-3. Copia `v10.js` y `appsscript.json` al proyecto. El manifiesto debe incluir el scope `https://www.googleapis.com/auth/script.external_request`.
+3. Copia `v10.js` y `appsscript.json` al proyecto. El manifiesto debe incluir el scope `https://www.googleapis.com/auth/script.external_request` (y `gmail.readonly` si usas la sección 16).
 4. Ejecuta `postDailyNotice` a mano y acepta el permiso nuevo. Esa función publica el aviso de hoy y sirve de prueba.
 5. Crea un activador diario para `postDailyNotice` (sección 10).
 
@@ -486,3 +493,57 @@ Notas de seguridad:
 | `Missing script property CHAT_WEBHOOK_URL` | Falta la propiedad del script. Agrégala (ver arriba). |
 | `Chat webhook returned HTTP 4xx` | La URL es incorrecta o el webhook fue borrado. Crea uno nuevo y actualiza la propiedad. |
 | `Missing required tabs...` | Falta la pestaña `Vacations`. Ejecuta `setupAttendanceTracker`. |
+
+---
+
+## 16. Solicitudes de vacaciones por correo (Gmail)
+
+El script lee en Gmail los correos con asunto `Solicitud de vacaciones`, identifica al empleado, valida las fechas y registra la vacación en `Vacations`. La aprueba cuando RH confirma en el mismo hilo.
+
+### Formato del correo que se espera
+
+```
+Inicio de vacaciones: 04 de Enero del 2027
+Fin de vacaciones: 11 de Enero del 2027
+Regreso de vacaciones: 12 de Enero del 2027
+Total: 6 días
+```
+
+Las etiquetas se leen sin importar mayúsculas, acentos, negritas ni viñetas (el correo puede traer los campos como lista). Las fechas se aceptan como `04 de Enero del 2027`, `4 de enero de 2027` o `04/01/2027`. Solo se lee lo que el remitente escribió: el texto citado de respuestas anteriores se ignora.
+
+### Cómo decide
+
+1. **Qué correos revisa.** Los hilos con ese asunto recibidos en los últimos 14 días (`ATTENDANCE.vacationEmail.lookbackDays`). El script solo ve el buzón de la cuenta que lo ejecuta, así que esa cuenta tiene que recibir los hilos completos (empleado y RH).
+2. **Una solicitud por mensaje.** Gmail agrupa en un mismo hilo los correos con el mismo asunto, así que cada mensaje con las fechas se trata como una solicitud distinta.
+3. **Empleado.** Por el correo del remitente contra `Employees!G` (`Email`). Un remitente desconocido no se registra.
+4. **Identidad de una vacación.** `empleado + fecha de inicio + fecha de fin`. Si ya existe esa fila (también si la escribiste a mano) se actualiza; si no, se crea. Procesar los mismos correos varias veces no duplica nada.
+5. **Estado.** `PENDIENTE` al llegar la solicitud. Pasa a `APROBADO` cuando alguien de `Config!B8` responde en el hilo con una frase de `Config!B9` (la frase debe estar en lo que RH escribió, no en el texto citado). Solo cambia de `PENDIENTE` a `APROBADO`: una fila con cualquier otro estado, por ejemplo `RECHAZADO` puesto a mano, no se toca.
+6. **Qué confirmación corresponde a qué solicitud.** Si el correo de RH cita las fechas, se usa la solicitud que coincide. Si no cita nada, la última solicitud anterior a esa respuesta. Dos solicitudes en un mismo hilo se confirman por separado.
+
+### Validaciones
+| Qué | Resultado |
+|---|---|
+| Falta el inicio o el fin, o no se entienden | No se registra. Queda en el registro como `NEEDS REVIEW` |
+| El inicio es posterior al fin | No se registra (`NEEDS REVIEW`) |
+| Remitente sin empleado en `Employees!G` | No se registra (`NEEDS REVIEW`) |
+| El regreso no es el siguiente día hábil después del fin | Se registra con nota `⚠` |
+| El total no coincide con los días hábiles (lunes a viernes) entre inicio y fin | Se registra con nota `⚠`. No descuenta festivos |
+| Se traslapa con otra solicitud del mismo empleado | Se registra con nota `⚠` en la nueva. La fila anterior no se modifica |
+| Falta la confirmación de RH | `PENDIENTE` con nota `⚠` |
+| El fin ya está vencido para la limpieza (`VACATION_RETENTION_MONTHS`) | Se ignora, para no recrear filas que la limpieza elimina |
+
+### Cómo usarlo
+1. Copia `v10.js` y `appsscript.json` y ejecuta `setupAttendanceTracker`. Crea `Employees!G`, `Vacations!F:G` y `Config!B8:B9`.
+2. Captura el correo de cada empleado en `Employees!G`.
+   `setupAttendanceTracker` solo escribe `Config!A8:B9` si esas celdas están vacías. Si ya tenían otro contenido no lo sobrescribe y deja una advertencia en el registro: cámbialas a mano (`A8` = `HR Emails` con el correo en `B8`, `A9` = `HR Confirmation Phrases` con las frases en `B9`). Si `A8` o `A9` no tienen esas etiquetas, el registro de vacaciones se detiene con un error en lugar de leer datos equivocados.
+3. Revisa `Config!B8` (correo de RH) y `Config!B9` (frases de confirmación).
+4. Ejecuta `previewVacationEmails` y acepta el permiso de Gmail. Para cada hilo muestra una línea `THREAD`, y para cada mensaje que no reconoce como solicitud ni como confirmación de RH una línea `NOT RECOGNIZED` con el remitente y los primeros 240 caracteres de lo que escribió (solo en la simulación). Si el registro dice `threads: 1` pero no crea nada, esas líneas indican por qué. El registro de ejecución muestra para cada solicitud la acción (`CREATE`, `UPDATE`, `UNCHANGED`), el estado y las notas, y al final las que necesitan revisión. No escribe en la hoja.
+5. Cuando la simulación coincida con lo esperado, ejecuta `registerVacationsFromEmail`.
+6. Opcional: crea un activador de tiempo para `registerVacationsFromEmail` cada 15 a 30 minutos.
+
+### Limitaciones
+- Si RH confirma con un correo nuevo en lugar de responder el hilo, no se vincula y la solicitud queda `PENDIENTE`.
+- Una corrección de fechas se registra como una solicitud nueva (y avisa del traslape): el script no puede saber si reemplaza a la anterior.
+- Las confirmaciones solo se aceptan de los correos de `Config!B8`. Un remitente puede aparecer falsificado en algunos casos.
+- El permiso `gmail.readonly` da lectura a todo el buzón de la cuenta que ejecuta el script. Conviene usar una cuenta dedicada.
+- El total de días no descuenta festivos.
