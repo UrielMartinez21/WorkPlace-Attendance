@@ -119,7 +119,9 @@ const ATTENDANCE = {
     // Solicitudes de vacaciones por correo (Gmail). Los correos de RH y
     // las frases de confirmacion se capturan en Config!B8 y Config!B9.
     vacationEmail: {
-        subject: "Solicitud de vacaciones",
+        // Asuntos que se procesan. Los cupones son vacaciones y siguen
+        // exactamente el mismo proceso.
+        subjects: ["Solicitud de vacaciones", "Solicitud de Cupones"],
         lookbackDays: 14,
         defaultHrEmails: "beneficiosgch@s4learning.com",
         defaultConfirmationPhrases:
@@ -824,7 +826,8 @@ function formatVacationsSheet_(sheet) {
     // esta pestana (mismos rangos) se reemplazan en cada ejecucion;
     // cualquier otra regla que hayas agregado se conserva.
     const owned = [
-        "A2:G1000", "A2:E1000", "A2:C1000", "D2:D1000", "E2:E1000"
+        "A2:H1000", "A2:G1000", "A2:E1000", "A2:C1000",
+        "D2:D1000", "E2:E1000"
     ];
 
     const kept = sheet.getConditionalFormatRules().filter(rule =>
@@ -5820,27 +5823,42 @@ function processVacationEmails_(dryRun) {
     );
 
     // ---------- Correos ----------
-    const query =
-        'subject:"' + settings.subject + '" newer_than:' +
-        settings.lookbackDays + "d";
-
-    const subjectKey = normalizeText_(settings.subject);
+    // Una busqueda por asunto (vacaciones y cupones). Todos los
+    // asuntos siguen el mismo proceso.
+    const subjectKeys = settings.subjects.map(normalizeText_);
 
     const threads = [];
+    const seenThreads = new Set();
 
-    for (let start = 0; start < 500; start += 100) {
-        const page = GmailApp.search(query, start, 100);
+    settings.subjects.forEach(subject => {
+        const query =
+            'subject:"' + subject + '" newer_than:' +
+            settings.lookbackDays + "d";
 
-        threads.push(...page);
+        let found = 0;
 
-        if (page.length < 100) break;
-    }
+        for (let start = 0; start < 500; start += 100) {
+            const page = GmailApp.search(query, start, 100);
 
-    console.log(
-        mode + "VACATION EMAILS | query: " + query +
-        " | threads: " + threads.length
-    );
+            page.forEach(thread => {
+                const id = thread.getPermalink();
 
+                if (!seenThreads.has(id)) {
+                    seenThreads.add(id);
+                    threads.push(thread);
+                }
+            });
+
+            found += page.length;
+
+            if (page.length < 100) break;
+        }
+
+        console.log(
+            mode + "VACATION EMAILS | query: " + query +
+            " | threads: " + found
+        );
+    });
     const summary = {
         created: 0, updated: 0, unchanged: 0,
         review: 0, ignored: 0, replied: 0
@@ -5865,8 +5883,9 @@ function processVacationEmails_(dryRun) {
         // Los mensajes vienen en orden cronologico.
         thread.getMessages().forEach(message => {
             if (
-                !normalizeText_(message.getSubject())
-                    .includes(subjectKey)
+                !subjectKeys.some(key =>
+                    normalizeText_(message.getSubject()).includes(key)
+                )
             ) {
                 return;
             }
@@ -6279,6 +6298,7 @@ function processVacationEmails_(dryRun) {
                             .getRange(existing.sheetRow, 7)
                             .setValue(notes);
                     }
+
                 }
 
                 existing.status = status;

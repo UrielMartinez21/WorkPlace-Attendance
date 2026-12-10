@@ -498,9 +498,9 @@ Notas de seguridad:
 
 ---
 
-## 16. Solicitudes de vacaciones por correo (Gmail)
+## 16. Solicitudes de vacaciones y cupones por correo (Gmail)
 
-El script lee en Gmail los correos con asunto `Solicitud de vacaciones`, identifica al empleado, valida las fechas y registra la vacación en `Vacations`. La aprueba cuando RH confirma en el mismo hilo.
+El script lee en Gmail los correos con asunto `Solicitud de vacaciones` o `Solicitud de Cupones`, identifica al empleado, valida las fechas y registra la vacación o el cupón en `Vacations`. Los cupones (días de descanso que ofrece la empresa sin usar las vacaciones) son vacaciones y siguen exactamente el mismo proceso: se leen, se validan, se registran y se aprueban igual. La aprueba cuando RH confirma en el mismo hilo.
 
 ### Formato del correo que se espera
 
@@ -515,7 +515,7 @@ Las etiquetas se leen sin importar mayúsculas, acentos, negritas ni viñetas (e
 
 ### Cómo decide
 
-1. **Qué correos revisa.** Los hilos con ese asunto recibidos en los últimos 14 días (`ATTENDANCE.vacationEmail.lookbackDays`). El script solo ve el buzón de la cuenta que lo ejecuta, así que esa cuenta tiene que recibir los hilos completos (empleado y RH).
+1. **Qué correos revisa.** Los hilos con esos asuntos (los asuntos están en `ATTENDANCE.vacationEmail.subjects`) recibidos en los últimos 14 días (`ATTENDANCE.vacationEmail.lookbackDays`). El script solo ve el buzón de la cuenta que lo ejecuta, así que esa cuenta tiene que recibir los hilos completos (empleado y RH).
 2. **Una solicitud por mensaje.** Gmail agrupa en un mismo hilo los correos con el mismo asunto, así que cada mensaje con las fechas se trata como una solicitud distinta.
 3. **Empleado.** Por el correo del remitente contra `Employees!G` (`Email`). Un remitente desconocido no se registra.
 4. **Identidad de una vacación.** `empleado + fecha de inicio + fecha de fin`. Si ya existe esa fila (también si la escribiste a mano) se actualiza; si no, se crea. Procesar los mismos correos varias veces no duplica nada.
@@ -557,7 +557,7 @@ Si faltan las dos, la respuesta lista las dos.
 - La respuesta sale de la cuenta que ejecuta el script, con el nombre "Control de asistencia".
 - Otras inconsistencias (regreso o total que no coinciden, traslape) no se responden: quedan como notas `⚠` en `Vacations`.
 ### Cómo usarlo
-1. Copia `v10.js` y `appsscript.json` y ejecuta `setupAttendanceTracker`. Crea `Employees!G`, `Vacations!F:G` y `Config!B8:B9`.
+1. Copia `v10.js` y `appsscript.json` y ejecuta `setupAttendanceTracker`. Crea `Employees!G`, `Vacations!F:G` y `Config!B8:B10`.
 2. Captura el correo de cada empleado en `Employees!G`.
    `setupAttendanceTracker` solo escribe `Config!A8:B9` si esas celdas están vacías. Si ya tenían otro contenido no lo sobrescribe y deja una advertencia en el registro: cámbialas a mano (`A8` = `HR Emails` con el correo en `B8`, `A9` = `HR Confirmation Phrases` con las frases en `B9`). Si `A8` o `A9` no tienen esas etiquetas, el registro de vacaciones se detiene con un error en lugar de leer datos equivocados.
 3. Revisa `Config!B8` (correo de RH) y `Config!B9` (frases de confirmación).
