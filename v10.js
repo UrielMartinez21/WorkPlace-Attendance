@@ -262,7 +262,7 @@ function setupAttendanceTracker() {
     // Forzar formato texto en cada ejecución para
     // evitar que Sheets convierta la fecha (B2) o
     // la hora (B5) a otro tipo de dato.
-    config.getRange("B2:B10")
+    config.getRange("B2:B11")
         .setNumberFormat("@");
 
     if (config.getLastRow() === 0) {
@@ -337,12 +337,20 @@ function setupAttendanceTracker() {
         config.getRange("B10").setValue("YES");
     }
 
-    // Si A8, A9 o A10 ya tenian otro contenido, el setup no lo
+    // Destinatarios del correo de resumen de cada ejecucion de
+    // registerVacationsFromEmail. Vacio = la cuenta que ejecuta el
+    // script; NO = no enviar. Solo se escribe la etiqueta.
+    if (!config.getRange("A11").getValue()) {
+        config.getRange("A11").setValue("Vacation Summary Emails");
+    }
+
+    // Si A8, A9, A10 o A11 ya tenian otro contenido, el setup no lo
     // sobrescribe: se avisa para que lo cambies a mano.
     [
         ["A8", "HR Emails", "B8"],
         ["A9", "HR Confirmation Phrases", "B9"],
-        ["A10", "Reply To Invalid Requests", "B10"]
+        ["A10", "Reply To Invalid Requests", "B10"],
+        ["A11", "Vacation Summary Emails", "B11"]
     ].forEach(([cell, label, valueCell]) => {
         const current = String(config.getRange(cell).getValue());
 
@@ -5427,10 +5435,22 @@ function registerVacationsFromEmail() {
         );
     }
 
+    let result;
+
     try {
-        processVacationEmails_(false);
+        result = processVacationEmails_(false);
     } finally {
         lock.releaseLock();
+    }
+
+    // El resumen por correo no debe impedir que el registro ya
+    // hecho se considere completado.
+    try {
+        notifyVacationEmailResults_(result);
+    } catch (error) {
+        console.warn(
+            "Vacation summary email failed: " + error.message
+        );
     }
 }
 
@@ -5935,6 +5955,12 @@ function processVacationEmails_(dryRun) {
         review: 0, ignored: 0, replied: 0
     };
 
+    // Detalle de lo ocurrido en esta ejecucion, para el correo de
+    // resumen de registerVacationsFromEmail.
+    const events = {
+        created: [], updated: [], review: [], replies: []
+    };
+
     const isPending = status =>
         ["", "pendiente", "pending"].includes(normalizeText_(status));
 
@@ -6078,6 +6104,15 @@ function processVacationEmails_(dryRun) {
             if (target) {
                 confirmed.add(target.index);
             } else {
+                summary.review++;
+
+                events.review.push({
+                    who: "RH",
+                    reason: "La confirmación de RH no coincide con " +
+                        "ninguna solicitud del hilo.",
+                    source: thread.getPermalink()
+                });
+
                 console.warn(
                     mode + "NEEDS REVIEW | RH confirmation does not " +
                     "match any request | " + thread.getPermalink()
@@ -6120,6 +6155,12 @@ function processVacationEmails_(dryRun) {
             } else {
                 summary.replied++;
 
+                events.replies.push({
+                    to: request.sender,
+                    reason: problems.join(" "),
+                    source: thread.getPermalink()
+                });
+
                 console.log(
                     mode + "REPLY to " + request.sender + " | " + reason
                 );
@@ -6149,6 +6190,12 @@ function processVacationEmails_(dryRun) {
 
             const review = reason => {
                 summary.review++;
+
+                events.review.push({
+                    who: request.sender,
+                    reason: reason,
+                    source: thread.getPermalink()
+                });
 
                 console.warn(
                     mode + "NEEDS REVIEW | " + tag + " | " +
@@ -6355,6 +6402,16 @@ function processVacationEmails_(dryRun) {
 
                 summary.updated++;
 
+                events.updated.push({
+                    name: name,
+                    start: request.start,
+                    end: request.end,
+                    statusFrom: existing.status,
+                    statusTo: status,
+                    notes: notes,
+                    source: thread.getPermalink()
+                });
+
                 console.log(
                     mode + "UPDATE row " + existing.sheetRow + " (" +
                     changes.join(", ") + ") | " + describe
@@ -6408,6 +6465,15 @@ function processVacationEmails_(dryRun) {
 
             summary.created++;
 
+            events.created.push({
+                name: name,
+                start: request.start,
+                end: request.end,
+                status: status,
+                notes: notes,
+                source: thread.getPermalink()
+            });
+
             console.log(
                 mode + "CREATE row " + free.sheetRow + " (" + status +
                 ") | " + describe
@@ -6457,5 +6523,407 @@ function processVacationEmails_(dryRun) {
         " | replies: " + summary.replied
     );
 
-    return summary;
+    return { summary: summary, events: events };
+}
+
+// ========================================
+// 26. VACATION EMAIL RESULTS SUMMARY
+// ========================================
+
+// Cada ejecucion de registerVacationsFromEmail envia por correo lo que
+// paso: vacaciones registradas, actualizadas, solicitudes que necesitan
+// revision y respuestas automaticas enviadas. Si no hubo novedades no
+// envia nada, asi un activador frecuente no llena el buzon.
+//
+// Destinatarios: Config!B11 (correos separados por coma o punto y
+// coma). Vacio = la cuenta que ejecuta el script. NO = no enviar.
+//
+// Las solicitudes que necesitan revision siguen siendo las mismas en
+// cada ejecucion hasta que alguien las resuelva, asi que cada una se
+// informa la primera vez y se vuelve a informar una vez al dia mientras
+// siga pendiente (se recuerda en las propiedades del script).
+
+const VACATION_REVIEW_REMINDER_HOURS = 24;
+
+
+// Hash corto y estable de un texto (para no guardar enlaces largos).
+function shortHash_(text) {
+    let hash = 5381;
+
+    for (let i = 0; i < text.length; i++) {
+        hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+    }
+
+    return hash.toString(36);
+}
+
+
+// De las solicitudes a revisar, devuelve solo las que hay que informar
+// ahora: las nuevas y las que se informaron hace mas de
+// VACATION_REVIEW_REMINDER_HOURS horas. Guarda el momento en que se
+// informo cada una.
+function selectReviewItemsToReport_(items) {
+    const properties = PropertiesService.getScriptProperties();
+    const propertyName = "VACATION_REVIEW_SEEN";
+
+    let seen = {};
+
+    try {
+        seen = JSON.parse(properties.getProperty(propertyName) || "{}");
+    } catch (error) {
+        seen = {};
+    }
+
+    const now = Date.now();
+    const reminder = VACATION_REVIEW_REMINDER_HOURS * 3600000;
+    const forget = 30 * 24 * 3600000;
+
+    Object.keys(seen).forEach(key => {
+        if (now - seen[key] > forget) delete seen[key];
+    });
+
+    const selected = [];
+    const used = new Set();
+
+    items.forEach(item => {
+        const key = shortHash_(item.source + "|" + item.reason);
+
+        if (used.has(key)) return;
+
+        used.add(key);
+
+        if (!seen[key] || now - seen[key] >= reminder) {
+            selected.push(item);
+            seen[key] = now;
+        }
+    });
+
+    properties.setProperty(propertyName, JSON.stringify(seen));
+
+    return selected;
+}
+
+
+function notifyVacationEmailResults_(result) {
+    if (!result) return;
+
+    const ss = getAttendanceSpreadsheet_();
+    const config = ss.getSheetByName(ATTENDANCE.sheets.config);
+
+    // Destinatarios (Config!A11 debe ser la etiqueta esperada).
+    const labelOk = normalizeText_(
+        config.getRange("A11").getDisplayValue()
+    ) === "vacation summary emails";
+
+    const value = labelOk
+        ? String(config.getRange("B11").getDisplayValue()).trim()
+        : "";
+
+    if (!labelOk) {
+        console.warn(
+            "Config!A11 is not \"Vacation Summary Emails\": the " +
+            "summary goes to the account running the script."
+        );
+    }
+
+    if (["no", "none", "ninguno"].includes(normalizeText_(value))) {
+        console.log("Vacation summary email disabled (Config!B11).");
+        return;
+    }
+
+    let recipients = value
+        .split(/[,;\s]+/)
+        .map(email => email.trim())
+        .filter(email => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email));
+
+    if (recipients.length === 0) {
+        recipients = [Session.getEffectiveUser().getEmail()];
+    }
+
+    const events = result.events;
+    const review = selectReviewItemsToReport_(events.review);
+
+    const total =
+        events.created.length + events.updated.length +
+        events.replies.length + review.length;
+
+    if (total === 0) {
+        console.log("Vacation summary email skipped: nothing new.");
+        return;
+    }
+
+    const parts = [];
+
+    if (events.created.length) {
+        parts.push(events.created.length + " registrada(s)");
+    }
+
+    if (events.updated.length) {
+        parts.push(events.updated.length + " actualizada(s)");
+    }
+
+    if (review.length) {
+        parts.push(review.length + " por revisar");
+    }
+
+    if (events.replies.length) {
+        parts.push(events.replies.length + " respuesta(s) enviada(s)");
+    }
+
+    const subject = "Vacaciones por correo: " + parts.join(", ");
+
+    MailApp.sendEmail({
+        to: recipients.join(","),
+        subject: subject,
+        name: "Control de asistencia",
+        body: buildVacationSummaryText_(events, review, ss.getUrl()),
+        htmlBody: htmlEmoji_(
+            buildVacationSummaryHtml_(events, review, ss.getUrl())
+        )
+    });
+
+    console.log(
+        "Vacation summary email sent to: " + recipients.join(", ") +
+        " | " + subject
+    );
+}
+
+
+function buildVacationSummaryText_(events, review, url) {
+    const range = item =>
+        formatMonthHeader_(item.start) + " al " +
+        formatMonthHeader_(item.end);
+
+    const lines = ["Registro de vacaciones por correo", ""];
+
+    if (events.created.length) {
+        lines.push("REGISTRADAS (" + events.created.length + ")");
+        events.created.forEach(item =>
+            lines.push(
+                "- " + item.name + " | " + range(item) + " | " +
+                item.status + (item.notes ? " | " + item.notes : "")
+            )
+        );
+        lines.push("");
+    }
+
+    if (events.updated.length) {
+        lines.push("ACTUALIZADAS (" + events.updated.length + ")");
+        events.updated.forEach(item =>
+            lines.push(
+                "- " + item.name + " | " + range(item) + " | " +
+                (item.statusFrom !== item.statusTo
+                    ? item.statusFrom + " -> " + item.statusTo
+                    : "notas") +
+                (item.notes ? " | " + item.notes : "")
+            )
+        );
+        lines.push("");
+    }
+
+    if (review.length) {
+        lines.push("NECESITAN REVISION (" + review.length + ")");
+        review.forEach(item =>
+            lines.push(
+                "- " + item.who + " | " + item.reason + " | " +
+                item.source
+            )
+        );
+        lines.push("");
+    }
+
+    if (events.replies.length) {
+        lines.push(
+            "RESPUESTAS ENVIADAS (" + events.replies.length + ")"
+        );
+        events.replies.forEach(item =>
+            lines.push("- " + item.to + " | " + item.reason)
+        );
+        lines.push("");
+    }
+
+    lines.push(url);
+
+    return lines.join("\n");
+}
+
+
+function buildVacationSummaryHtml_(events, review, url) {
+    const colors = ATTENDANCE.colors;
+    const font = "font-family:Arial,Helvetica,sans-serif;";
+
+    const generated = Utilities.formatDate(
+        new Date(),
+        ATTENDANCE.timezone,
+        "dd/MM/yyyy HH:mm"
+    );
+
+    const range = item =>
+        escapeHtml_(
+            formatMonthHeader_(item.start) + " al " +
+            formatMonthHeader_(item.end)
+        );
+
+    const cell = (content, extra) =>
+        '<td style="padding:9px 12px;border-bottom:1px solid #E5E7EB;' +
+            font + 'font-size:13px;color:#111827;vertical-align:top;' +
+            (extra || "") + '">' + content + '</td>';
+
+    const head = labels =>
+        '<tr>' + labels.map(label =>
+            '<td style="padding:7px 12px;' + font + 'font-size:11px;' +
+                'font-weight:bold;color:#6B7280;text-transform:uppercase;' +
+                'background:#F9FAFB;border-bottom:1px solid #E5E7EB;">' +
+                label + '</td>'
+        ).join("") + '</tr>';
+
+    const link = (href, text) =>
+        '<a href="' + escapeHtml_(href) + '" style="color:#1D4ED8;">' +
+            text + '</a>';
+
+    const noteCell = notes =>
+        cell(
+            notes ? escapeHtml_(notes) : "&mdash;",
+            notes ? "color:" + colors.missingText + ";" : "color:#9CA3AF;"
+        );
+
+    const section = (title, count, background, color, labels, rows) =>
+        '<tr><td style="padding:22px 28px 0 28px;">' +
+            '<table role="presentation" width="100%" cellpadding="0" ' +
+                'cellspacing="0"><tr>' +
+                '<td style="' + font + 'font-size:16px;font-weight:bold;' +
+                    'color:#111827;">' + title + '</td>' +
+                '<td align="right"><span style="display:inline-block;' +
+                    'padding:3px 12px;border-radius:12px;background:' +
+                    background + ';color:' + color + ';' + font +
+                    'font-size:13px;font-weight:bold;">' + count +
+                '</span></td></tr></table>' +
+            '<table role="presentation" width="100%" cellpadding="0" ' +
+                'cellspacing="0" style="margin-top:10px;border:1px solid ' +
+                '#E5E7EB;border-radius:8px;border-collapse:separate;' +
+                'overflow:hidden;">' + head(labels) + rows +
+            '</table></td></tr>';
+
+    const statCard = (label, value, background, color) =>
+        '<td align="center" width="25%" style="padding:4px;">' +
+            '<table role="presentation" width="100%" cellpadding="0" ' +
+                'cellspacing="0" style="background:' + background +
+                ';border-radius:8px;"><tr>' +
+                '<td align="center" style="padding:12px 4px;' + font + '">' +
+                    '<div style="font-size:26px;font-weight:bold;color:' +
+                        color + ';line-height:1;">' + value + '</div>' +
+                    '<div style="font-size:12px;color:' + color +
+                        ';margin-top:6px;">' + label + '</div>' +
+                '</td></tr></table></td>';
+
+    const createdRows = events.created.map(item =>
+        '<tr>' + cell(escapeHtml_(item.name)) +
+            cell(range(item)) +
+            cell(escapeHtml_(item.status), "font-weight:bold;") +
+            noteCell(item.notes) +
+            cell(link(item.source, "Abrir")) + '</tr>'
+    ).join("");
+
+    const updatedRows = events.updated.map(item =>
+        '<tr>' + cell(escapeHtml_(item.name)) +
+            cell(range(item)) +
+            cell(
+                item.statusFrom !== item.statusTo
+                    ? escapeHtml_(item.statusFrom) + " &rarr; <b>" +
+                        escapeHtml_(item.statusTo) + "</b>"
+                    : "Notas",
+                ""
+            ) +
+            noteCell(item.notes) +
+            cell(link(item.source, "Abrir")) + '</tr>'
+    ).join("");
+
+    const reviewRows = review.map(item =>
+        '<tr>' + cell(escapeHtml_(item.who)) +
+            cell(escapeHtml_(item.reason)) +
+            cell(link(item.source, "Abrir")) + '</tr>'
+    ).join("");
+
+    const replyRows = events.replies.map(item =>
+        '<tr>' + cell(escapeHtml_(item.to)) +
+            cell(escapeHtml_(item.reason)) +
+            cell(link(item.source, "Abrir")) + '</tr>'
+    ).join("");
+
+    return '<div style="background:#F3F4F6;padding:24px 8px;">' +
+        '<table role="presentation" align="center" width="100%" ' +
+            'cellpadding="0" cellspacing="0" style="max-width:720px;' +
+            'margin:0 auto;background:#FFFFFF;border-radius:12px;' +
+            'overflow:hidden;' + font + '">' +
+
+            '<tr><td style="background:' + colors.header +
+                ';padding:24px 28px;">' +
+                '<div style="' + font + 'color:#BFD3F2;font-size:12px;' +
+                    'letter-spacing:1px;text-transform:uppercase;">' +
+                    'Control de asistencia</div>' +
+                '<div style="' + font + 'color:#FFFFFF;font-size:22px;' +
+                    'font-weight:bold;margin-top:6px;">' +
+                    '📨 Vacaciones por correo</div>' +
+                '<div style="' + font + 'color:#BFD3F2;font-size:13px;' +
+                    'margin-top:6px;">' + escapeHtml_(generated) +
+                '</div></td></tr>' +
+
+            '<tr><td style="padding:20px 24px 0 24px;">' +
+                '<table role="presentation" width="100%" cellpadding="0" ' +
+                    'cellspacing="0"><tr>' +
+                    statCard("✅ Registradas", events.created.length,
+                        colors.onTime, colors.onTimeText) +
+                    statCard("🔄 Actualizadas", events.updated.length,
+                        colors.vacation, colors.vacationText) +
+                    statCard("⚠️ Por revisar", review.length,
+                        colors.missing, colors.missingText) +
+                    statCard("✉️ Respuestas", events.replies.length,
+                        colors.unregistered, colors.unregisteredText) +
+                '</tr></table></td></tr>' +
+
+            (events.created.length
+                ? section("✅ Registradas", events.created.length,
+                    colors.onTime, colors.onTimeText,
+                    ["Empleado", "Fechas", "Estado", "Notas", "Correo"],
+                    createdRows)
+                : "") +
+
+            (events.updated.length
+                ? section("🔄 Actualizadas", events.updated.length,
+                    colors.vacation, colors.vacationText,
+                    ["Empleado", "Fechas", "Cambio", "Notas", "Correo"],
+                    updatedRows)
+                : "") +
+
+            (review.length
+                ? section("⚠️ Necesitan revisión", review.length,
+                    colors.missing, colors.missingText,
+                    ["Solicitante", "Motivo", "Correo"],
+                    reviewRows)
+                : "") +
+
+            (events.replies.length
+                ? section("✉️ Respuestas enviadas", events.replies.length,
+                    colors.unregistered, colors.unregisteredText,
+                    ["Destinatario", "Motivo", "Correo"],
+                    replyRows)
+                : "") +
+
+            '<tr><td align="center" style="padding:28px;">' +
+                '<a href="' + escapeHtml_(url) + '" style="display:' +
+                    'inline-block;padding:12px 28px;background:' +
+                    colors.header + ';color:#FFFFFF;text-decoration:none;' +
+                    'border-radius:8px;' + font + 'font-size:14px;' +
+                    'font-weight:bold;">📊 Abrir hoja de asistencia</a>' +
+            '</td></tr>' +
+
+            '<tr><td style="padding:16px 28px;background:#F9FAFB;' +
+                'border-top:1px solid #E5E7EB;' + font + 'font-size:12px;' +
+                'color:#6B7280;line-height:1.6;">Generado automáticamente ' +
+                'por registerVacationsFromEmail. Las solicitudes por ' +
+                'revisar se vuelven a informar cada ' +
+                VACATION_REVIEW_REMINDER_HOURS +
+                ' horas mientras sigan pendientes.</td></tr>' +
+
+        '</table></div>';
 }
