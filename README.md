@@ -98,10 +98,11 @@ Si algo falla, abre **Registro de ejecución** para ver el mensaje (sección 11)
 | `importHolidays` | Agrega a `Holidays` los festivos de México y Colombia del año en curso y el siguiente. Solo agrega fechas que faltan. | Una vez al inicio y al empezar cada año. |
 | `runAttendanceForDate` | Procesa la fecha escrita en `Config!B2` (obligatoria). Acepta cualquier fecha, fines de semana incluidos. No publica en Chat. | Para corregir o recalcular un día pasado. |
 | `runDailyAttendance` | Procesa siempre el día de hoy e ignora `Config!B2`. No hace nada en sábado ni domingo. No publica en Chat. | Es la función del activador de asistencia. |
-| `postDailyNotice` | Publica el aviso de hoy en el grupo de Chat. Es independiente de la asistencia. No hace nada en sábado ni domingo. Antes de publicar actualiza la pestaña `Vacations` (columna `Progress` y colores) y elimina las vacaciones vencidas. | Es la función del activador del aviso. También sirve para autorizar el permiso y probar el mensaje. |
+| `postDailyNotice` | Publica el aviso de hoy en el grupo de Chat. Es independiente de la asistencia. No hace nada en sábado ni domingo. Antes de publicar actualiza la pestaña `Vacations` (columna `Progress` y colores) y elimina las vacaciones vencidas. Hace lo mismo con la pestaña `WhatsApp` (columna `Status`, colores y registros viejos) y avisa por correo si se están acabando los registros. | Es la función del activador del aviso. También sirve para autorizar el permiso y probar el mensaje. |
 | `previewVacationEmails` | Simulación: lee los correos `Solicitud de vacaciones` de los últimos 14 días y muestra en el registro qué haría, sin escribir nada en la hoja. | Para probar la lectura de correos antes de registrar. |
 | `sendTestInvalidRequestReply` | Te envía a ti un ejemplo de la respuesta automática por fechas incorrectas, para ver su formato. No escribe a empleados ni toca la hoja. | Para revisar el diseño del correo (sección 16). |
 | `registerVacationsFromEmail` | Registra o actualiza en `Vacations` las vacaciones pedidas por correo y, si `Config!B10` es `YES`, responde en el hilo a las solicitudes con fechas incorrectas. Al terminar envía por correo un resumen de lo que ocurrió (sección 16). | A mano, o en un activador cada 15 a 30 minutos cuando ya valides la simulación. |
+| `refreshWhatsappTab` | Actualiza solo la columna `Status` y los colores de la pestaña `WhatsApp`, sin publicar en Chat ni eliminar registros. | Para ver el efecto al momento, sin esperar a `postDailyNotice`. |
 | `refreshDashboard` | Reconstruye los datos y fórmulas del dashboard. | Casi nunca: ambas ejecuciones de asistencia ya lo hacen. Los filtros funcionan solos. |
 | `applyAttendanceFormatting` | Vuelve a pintar las filas de `Attendance` según su estado. | Solo si los colores se desordenaron. |
 
@@ -177,10 +178,11 @@ Las fechas que se capturan a mano usan el mismo formato legible en todas las pes
 | `B8` | Correos de RH que confirman las vacaciones (`HR Emails`), separados por coma o punto y coma. Por defecto `beneficiosgch@s4learning.com`. Ver sección 16. | Texto |
 | `B9` | Frases con las que RH confirma el registro (`HR Confirmation Phrases`), separadas por punto y coma. Por defecto `registradas correctamente en el sistema`. | Texto |
 | `B10` | Responder en el hilo cuando las fechas de una solicitud no coinciden (`Reply To Invalid Requests`): `YES` o `NO`. Por defecto `YES`. | Texto |
+| `B12` | Destinatarios del aviso de que la pestaña `WhatsApp` se queda sin registros (`WhatsApp Alert Emails`), separados por coma o punto y coma. Vacía = la cuenta que ejecuta el script. `NO` = no enviar. | Texto |
 | `B11` | Destinatarios del correo de resumen de `registerVacationsFromEmail` (`Vacation Summary Emails`), separados por coma o punto y coma. Vacía = la cuenta que ejecuta el script. `NO` = no enviar. | Texto |
 | `B7` | Empleados exentos de reportar asistencia (`Exempt Employees`). Vacía = nadie está exento. | Nombres separados por coma, punto y coma o salto de línea |
 
-Las celdas `B2:B11` se fuerzan a formato texto para que Sheets no convierta la fecha ni la hora.
+Las celdas `B2:B12` se fuerzan a formato texto para que Sheets no convierta la fecha ni la hora.
 
 **Lista de áreas (`C2:C50`).** La columna `C` (encabezado `Areas`) guarda las áreas disponibles, una por celda. Alimenta la lista desplegable de `Employees!E`. Escríbelas a mano; el script solo crea el encabezado.
 
@@ -242,7 +244,7 @@ Columnas: `Date`, `Country`, `Name`.
 
 ### `WhatsApp`
 
-Columnas: `NOMBRE` y `FECHA`. Indica quién atiende los mensajes de WhatsApp cada día. Ver sección 15.
+Columnas: `NOMBRE`, `FECHA` y `Status`. Indica quién atiende los mensajes de WhatsApp cada día. Ver sección 15.
 
 ### Pestañas mensuales
 
@@ -460,12 +462,24 @@ Reglas:
 
 ### Pestaña `WhatsApp`
 
-La crea `setupAttendanceTracker`. Columnas: `NOMBRE` y `FECHA`.
+La crea `setupAttendanceTracker`. Columnas: `NOMBRE`, `FECHA` y `Status`.
 
 - `NOMBRE` tiene una lista desplegable con los nombres de `Employees`. La validación solo advierte, no bloquea.
 - `FECHA` tiene selector de calendario (doble clic en la celda) y se muestra en formato legible, por ejemplo `lun 5 ene 2026`. El script también lee fechas escritas como texto (`2026-01-05`, `05/01/2026`, `5 de enero de 2026`).
 - Si hay varias filas con la misma fecha, salen todos los nombres.
 - Los registros alternan un fondo muy claro, igual que en `Vacations`, y la fecha va centrada. Es una regla de formato condicional que `setupAttendanceTracker` reemplaza; las reglas que agregues tú se conservan.
+- **`Status`** (columna C) no se edita a mano. Lo escriben `postDailyNotice` (cada día hábil), `setupAttendanceTracker` y `refreshWhatsappTab` (ambos sin publicar ni limpiar). El script recuerda en la propiedad `WHATSAPP_NOTICE_DATE` el día en que se publicó el aviso, para no volver a marcar `EN CURSO` la fecha de hoy si ya se avisó. `postDailyNotice` no hace nada en sábado ni domingo, así que ese día el `Status` no se actualiza solo:
+
+  | Valor | Cuándo |
+  |---|---|
+  | `CONCLUIDO` | La fecha ya pasó, o es hoy y el aviso de Chat ya se publicó. |
+  | `EN CURSO` | La fecha es hoy y el aviso todavía no se ha publicado. |
+  | `POR INICIAR` | La fecha es la del siguiente día hábil (mañana; un viernes, el lunes y los días entre medio). |
+  | vacío | Fechas más adelante, o fecha ilegible. |
+
+- **Colores.** `CONCLUIDO` va en gris (el nombre y la fecha también pasan a gris claro, como las vacaciones completadas), `EN CURSO` en índigo y `POR INICIAR` en azul.
+- **Limpieza automática.** Cada vez que corre `postDailyNotice` se eliminan los registros de hace un mes o más: con hoy 11 de diciembre, el registro del 11 de noviembre se elimina hoy (`WHATSAPP_RETENTION_MONTHS`). Una fila con fecha vacía o ilegible no se elimina. Las filas que quedan suben para no dejar huecos y cada fila eliminada queda en el registro de ejecución (`WhatsApp record removed | ...`). Se puede recuperar desde *Archivo → Historial de versiones*.
+- **Aviso por correo cuando se acaban los registros.** Si solo queda un registro vigente (de hoy o posterior), o ninguno, se envía un correo avisando que ya no hay asignaciones para los demás días. Llega a `Config!B12` (vacío = la cuenta que ejecuta el script, `NO` = no enviar) y se envía como máximo una vez al día mientras siga así. Si la pestaña no tiene ningún registro con fecha, no avisa.
 - Una fila con fecha ilegible o sin nombre se omite y deja una advertencia en el registro.
 - El nombre no se valida contra `Vacations`: si la persona asignada está de vacaciones, el aviso no lo señala.
 - Si actualizas desde una versión con columna `DIA`, `setupAttendanceTracker` la elimina con su contenido.
@@ -576,7 +590,7 @@ Reglas:
 - Si el envío del resumen falla, el registro ya hecho no se afecta: solo queda una advertencia.
 
 ### Cómo usarlo
-1. Copia `v10.js` y `appsscript.json` y ejecuta `setupAttendanceTracker`. Crea `Employees!G`, `Vacations!F:G` y `Config!A8:B11`.
+1. Copia `v10.js` y `appsscript.json` y ejecuta `setupAttendanceTracker`. Crea `Employees!G`, `Vacations!F:G` y `Config!A8:B12`.
 2. Captura el correo de cada empleado en `Employees!G`.
    `setupAttendanceTracker` solo escribe `Config!A8:B9` si esas celdas están vacías. Si ya tenían otro contenido no lo sobrescribe y deja una advertencia en el registro: cámbialas a mano (`A8` = `HR Emails` con el correo en `B8`, `A9` = `HR Confirmation Phrases` con las frases en `B9`). Si `A8` o `A9` no tienen esas etiquetas, el registro de vacaciones se detiene con un error en lugar de leer datos equivocados.
 3. Revisa `Config!B8` (correo de RH) y `Config!B9` (frases de confirmación).

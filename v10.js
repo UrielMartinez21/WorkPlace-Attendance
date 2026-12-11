@@ -262,7 +262,7 @@ function setupAttendanceTracker() {
     // Forzar formato texto en cada ejecución para
     // evitar que Sheets convierta la fecha (B2) o
     // la hora (B5) a otro tipo de dato.
-    config.getRange("B2:B11")
+    config.getRange("B2:B12")
         .setNumberFormat("@");
 
     if (config.getLastRow() === 0) {
@@ -344,13 +344,21 @@ function setupAttendanceTracker() {
         config.getRange("A11").setValue("Vacation Summary Emails");
     }
 
-    // Si A8, A9, A10 o A11 ya tenian otro contenido, el setup no lo
+    // Destinatarios del aviso de que la pestana WhatsApp se queda sin
+    // registros. Vacio = la cuenta que ejecuta el script; NO = no
+    // enviar. Solo se escribe la etiqueta.
+    if (!config.getRange("A12").getValue()) {
+        config.getRange("A12").setValue("WhatsApp Alert Emails");
+    }
+
+    // Si A8 a A12 ya tenian otro contenido, el setup no lo
     // sobrescribe: se avisa para que lo cambies a mano.
     [
         ["A8", "HR Emails", "B8"],
         ["A9", "HR Confirmation Phrases", "B9"],
         ["A10", "Reply To Invalid Requests", "B10"],
-        ["A11", "Vacation Summary Emails", "B11"]
+        ["A11", "Vacation Summary Emails", "B11"],
+        ["A12", "WhatsApp Alert Emails", "B12"]
     ].forEach(([cell, label, valueCell]) => {
         const current = String(config.getRange(cell).getValue());
 
@@ -615,8 +623,24 @@ function setupAttendanceTracker() {
             .build()
     );
 
-    // Colores alternos entre registros y fecha centrada.
+    // Colores, columna Status y fecha centrada. El Status se llena
+    // de inmediato; la limpieza de registros viejos la hace
+    // postDailyNotice.
     formatWhatsappSheet_(whatsapp);
+
+    {
+        const todayText = Utilities.formatDate(
+            new Date(),
+            ATTENDANCE.timezone,
+            "yyyy-MM-dd"
+        );
+
+        refreshWhatsappStatus_(
+            whatsapp,
+            todayText,
+            whatsappNoticePostedToday_(todayText)
+        );
+    }
 
     // HEADER FORMATTING
     [config, employees, report, vacations, holidays, whatsapp].forEach(sheet => {
@@ -665,6 +689,7 @@ function setupAttendanceTracker() {
 
     whatsapp.setColumnWidth(1, 330);
     whatsapp.setColumnWidth(2, 200);
+    whatsapp.setColumnWidth(3, 150);
 
     applyAttendanceFormatting();
     applyAttendanceFilter_();
@@ -949,27 +974,78 @@ function getHolidayNotice_(holidaySheet, date) {
     return result;
 }
 
-// Pestana WhatsApp: fondo alterno entre registros (mismo estilo
-// que Vacations) y fecha centrada. Solo reemplaza su propia regla
-// de formato condicional; las que hayas agregado tu se conservan.
+// Pestana WhatsApp: columna C "Status" (la escribe postDailyNotice),
+// colores y fondo alterno entre registros (mismo estilo que
+// Vacations), con las filas concluidas en gris. Solo reemplaza sus
+// propias reglas de formato condicional; las que hayas agregado tu se
+// conservan.
+//
+//   Status (valores):
+//     CONCLUIDO   -> fecha pasada, o la de hoy cuando ya se envio el aviso
+//     EN CURSO    -> la fecha de hoy mientras no se haya enviado el aviso
+//     POR INICIAR -> la fecha del siguiente dia habil (manana)
+//     (vacio)     -> fechas mas adelante
 function formatWhatsappSheet_(sheet) {
-    const stripeRange = "A2:B1000";
+    if (sheet.getMaxColumns() < 3) {
+        sheet.insertColumnsAfter(
+            sheet.getMaxColumns(),
+            3 - sheet.getMaxColumns()
+        );
+    }
+
+    sheet.getRange("C1").setValue("Status");
+
+    // El encabezado nuevo toma el formato del de la columna B.
+    sheet.getRange("B1").copyTo(
+        sheet.getRange("C1"),
+        SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
+        false
+    );
+
+    const owned = ["A2:B1000", "A2:C1000", "C2:C1000"];
 
     const kept = sheet.getConditionalFormatRules().filter(rule =>
         !rule.getRanges().some(range =>
-            range.getA1Notation() === stripeRange
+            owned.includes(range.getA1Notation())
         )
     );
 
-    const stripe = SpreadsheetApp.newConditionalFormatRule()
-        .whenFormulaSatisfied('=AND($A2<>"",ISEVEN(ROW()))')
-        .setBackground("#F8FAFC")
-        .setRanges([sheet.getRange(stripeRange)])
-        .build();
+    const colors = ATTENDANCE.colors;
+    const statusRange = sheet.getRange("C2:C1000");
 
-    sheet.setConditionalFormatRules([stripe].concat(kept));
+    const chip = (text, background, fontColor) =>
+        SpreadsheetApp.newConditionalFormatRule()
+            .whenTextEqualTo(text)
+            .setBackground(background)
+            .setFontColor(fontColor)
+            .setBold(true)
+            .setRanges([statusRange])
+            .build();
 
-    sheet.getRange("B2:B1000").setHorizontalAlignment("center");
+    const rules = [
+        chip("CONCLUIDO", colors.holiday, colors.holidayText),
+        chip("EN CURSO", colors.vacation, colors.vacationText),
+        chip("POR INICIAR",
+            colors.unregistered, colors.unregisteredText),
+
+        // Registros concluidos: texto gris en nombre y fecha.
+        SpreadsheetApp.newConditionalFormatRule()
+            .whenFormulaSatisfied('=$C2="CONCLUIDO"')
+            .setFontColor("#9CA3AF")
+            .setRanges([sheet.getRange("A2:B1000")])
+            .build(),
+
+        // Filas alternas.
+        SpreadsheetApp.newConditionalFormatRule()
+            .whenFormulaSatisfied('=AND($A2<>"",ISEVEN(ROW()))')
+            .setBackground("#F8FAFC")
+            .setRanges([sheet.getRange("A2:C1000")])
+            .build()
+    ];
+
+    sheet.setConditionalFormatRules(rules.concat(kept));
+
+    sheet.getRange("B2:C1000").setHorizontalAlignment("center");
 }
 
 // Convierte los valores de texto que son fechas ("2026-12-07",
@@ -2708,13 +2784,57 @@ function postDailyNotice() {
             );
         }
 
-        postDailyNotice_(
+        // Pestana WhatsApp: estatus, colores y limpieza de registros
+        // viejos (antes del aviso, con "hoy" aun sin avisar).
+        let whatsappReady = false;
+
+        if (whatsappSheet) {
+            try {
+                formatWhatsappSheet_(whatsappSheet);
+                purgeExpiredWhatsapp_(whatsappSheet, today);
+                refreshWhatsappStatus_(
+                    whatsappSheet,
+                    today,
+                    whatsappNoticePostedToday_(today)
+                );
+                whatsappReady = true;
+            } catch (error) {
+                console.warn(
+                    "WhatsApp tab update failed: " + error.message
+                );
+            }
+        }
+
+        const posted = postDailyNotice_(
             vacationSheet,
             whatsappSheet,
             employeeSheet,
             holidaySheet,
             today
         );
+
+        // Recuerda que hoy ya se publico el aviso (lo usan el Status de
+        // WhatsApp y refreshWhatsappTab).
+        if (posted) {
+            PropertiesService.getScriptProperties()
+                .setProperty("WHATSAPP_NOTICE_DATE", today);
+        }
+
+        if (whatsappReady) {
+            try {
+                // Con el aviso ya publicado, la fecha de hoy queda
+                // CONCLUIDO.
+                if (posted) {
+                    refreshWhatsappStatus_(whatsappSheet, today, true);
+                }
+
+                alertWhatsappRunningOut_(whatsappSheet, today, ss.getUrl());
+            } catch (error) {
+                console.warn(
+                    "WhatsApp status/alert failed: " + error.message
+                );
+            }
+        }
 
     } finally {
         lock.releaseLock();
@@ -2976,7 +3096,7 @@ function postDailyNotice_(
         holidayNotice.next.items.length === 0
     ) {
         console.log("Daily notice skipped: nothing to report.");
-        return;
+        return false;
     }
 
     const byName = (a, b) => a.name.localeCompare(b.name);
@@ -3096,6 +3216,8 @@ function postDailyNotice_(
         " | Holidays today: " + holidayNotice.today.length +
         " | Holidays next: " + holidayNotice.next.items.length
     );
+
+    return true;
 }
 
 
@@ -6926,4 +7048,320 @@ function buildVacationSummaryHtml_(events, review, url) {
                 ' horas mientras sigan pendientes.</td></tr>' +
 
         '</table></div>';
+}
+
+// ========================================
+// 27. WHATSAPP TAB: STATUS, CLEANUP AND ALERT
+// ========================================
+
+// Meses que se conserva un registro de la pestana WhatsApp despues de
+// su fecha. Pasado ese tiempo la fila se elimina.
+const WHATSAPP_RETENTION_MONTHS = 1;
+
+
+// Indica si el aviso de Chat ya se publico hoy (lo guarda postDailyNotice).
+function whatsappNoticePostedToday_(today) {
+    return PropertiesService.getScriptProperties()
+        .getProperty("WHATSAPP_NOTICE_DATE") === today;
+}
+
+
+// Manual: actualiza solo la columna Status y los colores de la pestana
+// WhatsApp, sin publicar nada en Chat ni eliminar registros. Sirve para
+// ver el efecto al momento (postDailyNotice hace lo mismo cada dia
+// habil, ademas de publicar y limpiar).
+function refreshWhatsappTab() {
+    const ss = getAttendanceSpreadsheet_();
+
+    const sheet = ss.getSheetByName(ATTENDANCE.sheets.whatsapp);
+
+    if (!sheet) {
+        throw new Error(
+            "WhatsApp tab not found. " +
+            "Run setupAttendanceTracker() first."
+        );
+    }
+
+    const today = Utilities.formatDate(
+        new Date(),
+        ATTENDANCE.timezone,
+        "yyyy-MM-dd"
+    );
+
+    formatWhatsappSheet_(sheet);
+
+    refreshWhatsappStatus_(
+        sheet,
+        today,
+        whatsappNoticePostedToday_(today)
+    );
+
+    console.log("WhatsApp tab refreshed for " + today + ".");
+}
+
+// Elimina de la pestana WhatsApp las filas cuya fecha es de hace un mes
+// o mas (con hoy = 11 de diciembre, el registro del 11 de noviembre se
+// elimina hoy). Las demas filas conservan su orden. Una fila con fecha
+// vacia o ilegible no se elimina. No borra filas de la hoja: reescribe
+// A:C y limpia el sobrante, asi las listas desplegables y los colores
+// siguen intactos. Devuelve cuantas filas elimino.
+function purgeExpiredWhatsapp_(sheet, today) {
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow < 2) {
+        return 0;
+    }
+
+    const cutoff = subtractMonths_(today, WHATSAPP_RETENTION_MONTHS);
+
+    const rows = sheet.getRange(2, 1, lastRow - 1, 3).getValues();
+
+    const kept = [];
+    const removed = [];
+
+    rows.forEach(row => {
+        const date = parseAssignmentDate_(row[1]);
+
+        if (date && date <= cutoff) {
+            removed.push(row);
+        } else {
+            kept.push(row);
+        }
+    });
+
+    if (removed.length === 0) {
+        return 0;
+    }
+
+    // Se registra cada fila eliminada para poder reponerla desde el
+    // historial de versiones si hiciera falta.
+    removed.forEach(row =>
+        console.log(
+            "WhatsApp record removed | " + row[0] + " | " +
+            parseAssignmentDate_(row[1]) + " | " + row[2]
+        )
+    );
+
+    if (kept.length > 0) {
+        sheet.getRange(2, 1, kept.length, 3).setValues(kept);
+    }
+
+    sheet.getRange(2 + kept.length, 1, removed.length, 3).clearContent();
+
+    SpreadsheetApp.flush();
+
+    console.log(
+        "WhatsApp purge: " + removed.length + " row(s) dated " +
+        cutoff + " or earlier were removed."
+    );
+
+    return removed.length;
+}
+
+
+// Escribe la columna Status de la pestana WhatsApp:
+//   fecha pasada                  -> CONCLUIDO
+//   hoy                           -> CONCLUIDO si ya se envio el aviso
+//                                    (noticePosted), si no EN CURSO
+//   siguiente dia habil (manana)  -> POR INICIAR (incluye los dias
+//                                    intermedios si hay fin de semana)
+//   mas adelante                  -> vacio
+// Una fila con fecha ilegible conserva lo que tenga. Solo escribe si
+// algo cambia.
+function refreshWhatsappStatus_(sheet, today, noticePosted) {
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow < 2) {
+        return;
+    }
+
+    const nextBusinessDay = addBusinessDays_(today, 1);
+
+    const range = sheet.getRange(2, 1, lastRow - 1, 3);
+    const values = range.getValues();
+
+    let changed = false;
+
+    const statuses = values.map(row => {
+        const current = String(row[2]).trim();
+        const date = parseAssignmentDate_(row[1]);
+
+        let status = current;
+
+        if (date) {
+            if (date < today) {
+                status = "CONCLUIDO";
+            } else if (date === today) {
+                status = noticePosted ? "CONCLUIDO" : "EN CURSO";
+            } else if (date <= nextBusinessDay) {
+                status = "POR INICIAR";
+            } else {
+                status = "";
+            }
+        }
+
+        if (status !== current) changed = true;
+
+        return [status];
+    });
+
+    if (changed) {
+        sheet.getRange(2, 3, statuses.length, 1).setValues(statuses);
+    }
+}
+
+
+// Avisa por correo cuando en la pestana WhatsApp queda un solo registro
+// vigente (hoy o posterior), o ninguno: ya no hay asignaciones para los
+// demas dias. Se envia como maximo una vez al dia mientras siga asi.
+// Destinatarios: Config!B12 (etiqueta "WhatsApp Alert Emails" en A12).
+// Vacio = la cuenta que ejecuta el script. NO = no enviar. Si la pestana
+// no tiene ningun registro con fecha, no avisa (no se usa).
+function alertWhatsappRunningOut_(sheet, today, spreadsheetUrl) {
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow < 2) {
+        return;
+    }
+
+    const dated = sheet
+        .getRange(2, 1, lastRow - 1, 2)
+        .getValues()
+        .map(row => ({
+            name: String(row[0]).trim(),
+            date: parseAssignmentDate_(row[1])
+        }))
+        .filter(item => item.date);
+
+    if (dated.length === 0) {
+        return;
+    }
+
+    const remaining = dated
+        .filter(item => item.date >= today)
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+    if (remaining.length > 1) {
+        return;
+    }
+
+    // Una vez al dia como maximo.
+    const properties = PropertiesService.getScriptProperties();
+
+    if (properties.getProperty("WHATSAPP_ALERT_DATE") === today) {
+        return;
+    }
+
+    const config = getAttendanceSpreadsheet_()
+        .getSheetByName(ATTENDANCE.sheets.config);
+
+    const labelOk = normalizeText_(
+        config.getRange("A12").getDisplayValue()
+    ) === "whatsapp alert emails";
+
+    const value = labelOk
+        ? String(config.getRange("B12").getDisplayValue()).trim()
+        : "";
+
+    if (!labelOk) {
+        console.warn(
+            "Config!A12 is not \"WhatsApp Alert Emails\": the alert " +
+            "goes to the account running the script."
+        );
+    }
+
+    if (["no", "none", "ninguno"].includes(normalizeText_(value))) {
+        console.log("WhatsApp alert disabled (Config!B12).");
+        return;
+    }
+
+    let recipients = value
+        .split(/[,;\s]+/)
+        .map(email => email.trim())
+        .filter(email => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email));
+
+    if (recipients.length === 0) {
+        recipients = [Session.getEffectiveUser().getEmail()];
+    }
+
+    const last = remaining[0];
+
+    const detail = last
+        ? "Solo queda un registro vigente: " + last.name + " (" +
+            formatMonthHeader_(last.date) + ")."
+        : "No queda ningún registro vigente.";
+
+    const subject = last
+        ? "WhatsApp: solo queda 1 registro, no hay asignaciones " +
+            "para los demás días"
+        : "WhatsApp: no quedan registros";
+
+    const text = [
+        "Aviso de la pestaña WhatsApp",
+        "",
+        detail,
+        "Ya no hay registros para los demás días. Agrega las " +
+            "asignaciones nuevas en la pestaña WhatsApp.",
+        "",
+        spreadsheetUrl
+    ].join("\n");
+
+    const font = "font-family:Arial,Helvetica,sans-serif;";
+    const colors = ATTENDANCE.colors;
+
+    const html = htmlEmoji_(
+        '<div style="background:#F3F4F6;padding:24px 8px;">' +
+        '<table role="presentation" align="center" width="100%" ' +
+            'cellpadding="0" cellspacing="0" style="max-width:600px;' +
+            'margin:0 auto;background:#FFFFFF;border-radius:12px;' +
+            'overflow:hidden;' + font + '">' +
+            '<tr><td style="background:' + colors.header +
+                ';padding:24px 28px;">' +
+                '<div style="' + font + 'color:#BFD3F2;font-size:12px;' +
+                    'letter-spacing:1px;text-transform:uppercase;">' +
+                    'Pestaña WhatsApp</div>' +
+                '<div style="' + font + 'color:#FFFFFF;font-size:22px;' +
+                    'font-weight:bold;margin-top:6px;">' +
+                    '💬 Se están acabando los registros</div>' +
+            '</td></tr>' +
+            '<tr><td style="padding:24px 28px 8px 28px;">' +
+                '<div style="background:' + colors.missing + ';color:' +
+                    colors.missingText + ';border-radius:8px;' +
+                    'padding:12px 14px;' + font + 'font-size:14px;' +
+                    'line-height:1.5;">⚠️ ' + escapeHtml_(detail) +
+                '</div></td></tr>' +
+            '<tr><td style="padding:8px 28px 0 28px;' + font +
+                'font-size:14px;color:#374151;line-height:1.6;">' +
+                'Ya no hay registros para los demás días. Agrega las ' +
+                'asignaciones nuevas en la pestaña WhatsApp para que ' +
+                'el aviso diario siga indicando quién atiende.</td></tr>' +
+            '<tr><td align="center" style="padding:28px;">' +
+                '<a href="' + escapeHtml_(spreadsheetUrl) + '" ' +
+                    'style="display:inline-block;padding:12px 28px;' +
+                    'background:' + colors.header + ';color:#FFFFFF;' +
+                    'text-decoration:none;border-radius:8px;' + font +
+                    'font-size:14px;font-weight:bold;">' +
+                    '📊 Abrir hoja de asistencia</a></td></tr>' +
+            '<tr><td style="padding:16px 28px;background:#F9FAFB;' +
+                'border-top:1px solid #E5E7EB;' + font + 'font-size:12px;' +
+                'color:#6B7280;">Generado automáticamente. Se vuelve a ' +
+                'enviar cada día hábil mientras no haya más registros.' +
+            '</td></tr>' +
+        '</table></div>'
+    );
+
+    MailApp.sendEmail({
+        to: recipients.join(","),
+        subject: subject,
+        name: "Control de asistencia",
+        body: text,
+        htmlBody: html
+    });
+
+    properties.setProperty("WHATSAPP_ALERT_DATE", today);
+
+    console.log(
+        "WhatsApp alert sent to: " + recipients.join(", ") +
+        " | " + detail
+    );
 }
