@@ -553,6 +553,7 @@ Si faltan las dos, la respuesta lista las dos.
 - **Interruptor:** `Config!B10` (`YES` o `NO`, con la etiqueta `Reply To Invalid Requests` en `A10`). Si `A10` tiene otra etiqueta, las respuestas quedan desactivadas.
 - **Límite:** 10 respuestas por ejecución (`ATTENDANCE.vacationEmail.maxAutoReplies`).
 - **Formato.** La respuesta es un correo HTML con el mismo estilo que el reporte de asistencia: encabezado azul ("No pudimos registrar tu solicitud"), cada problema en un recuadro rojo con ⚠️, una sección "📝 Cómo corregirla" con la estructura de ejemplo en una tabla, y un pie con la marca. Lleva también una versión de texto plano para clientes que no muestran HTML.
+- **Emojis en el correo.** Los emojis del HTML se envían como referencias numéricas (`&#x1f4dd;`) en lugar del carácter. Con el carácter directo, el emoji 📝 llegó como `������` en las respuestas enviadas con `GmailMessage.reply()`. Lo mismo se aplica al correo del reporte de asistencia.
 - **Vista previa.** Ejecuta `sendTestInvalidRequestReply` para recibir un ejemplo en tu propio correo (asunto `[PRUEBA] Respuesta automática de vacaciones`), sin escribir a ningún empleado ni tocar la hoja. Pide el permiso `userinfo.email` para conocer tu dirección.
 - La respuesta sale de la cuenta que ejecuta el script, con el nombre "Control de asistencia".
 - Otras inconsistencias (regreso o total que no coinciden, traslape) no se responden: quedan como notas `⚠` en `Vacations`.

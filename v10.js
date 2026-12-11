@@ -4334,7 +4334,7 @@ function sendAttendanceReport_(
         subject: subject,
         name: "Control de asistencia",
         body: lines.join("\n"),
-        htmlBody: html
+        htmlBody: htmlEmoji_(html)
     });
 
     console.log(
@@ -5597,6 +5597,18 @@ function buildInvalidRequestReply_(problems, marker) {
     ].join("\n");
 }
 
+// Convierte los emojis (caracteres fuera del plano basico, como 📝) en
+// referencias numericas HTML (&#x1f4dd;). Asi el correo muestra bien
+// el emoji aunque el envio no conserve la codificacion de esos
+// caracteres: en las respuestas enviadas con GmailMessage.reply()
+// aparecian como "������".
+function htmlEmoji_(html) {
+    return String(html).replace(
+        /[\uD800-\uDBFF][\uDC00-\uDFFF]/g,
+        pair => "&#x" + pair.codePointAt(0).toString(16) + ";"
+    );
+}
+
 // Version HTML de la respuesta automatica. Solo estilos en linea y
 // tablas, que es lo que soportan Gmail y Outlook. Incluye la marca
 // al final (visible, en gris) para que el script reconozca el mensaje.
@@ -5621,7 +5633,7 @@ function buildInvalidRequestReplyHtml_(problems, marker) {
                 'color:#111827;font-weight:bold;">' + value + '</td>' +
         '</tr>';
 
-    return '<div style="background:#F3F4F6;padding:24px 8px;">' +
+    return htmlEmoji_('<div style="background:#F3F4F6;padding:24px 8px;">' +
         '<table role="presentation" align="center" width="100%" ' +
             'cellpadding="0" cellspacing="0" style="max-width:600px;' +
             'margin:0 auto;background:#FFFFFF;border-radius:12px;' +
@@ -5679,7 +5691,7 @@ function buildInvalidRequestReplyHtml_(problems, marker) {
                 '<span style="color:#9CA3AF;">' + escapeHtml_(marker) +
                 '</span></td></tr>' +
 
-        '</table></div>';
+        '</table></div>');
 }
 
 
