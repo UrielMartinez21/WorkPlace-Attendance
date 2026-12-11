@@ -5572,6 +5572,22 @@ function describeDateProblem_(label, text) {
 }
 
 
+// Lineas de la plantilla que se muestra en la respuesta automatica
+// para que el empleado la copie, la pegue en su correo y cambie los
+// datos. Van como texto simple ("Etiqueta: valor", una por linea),
+// que es el formato que lee el script. Los valores son marcadores
+// (no fechas reales) para que una plantilla sin editar no se
+// registre como una solicitud.
+const VACATION_TEMPLATE_LINES = [
+    "Inicio de vacaciones: DD de Mes del AAAA",
+    "Fin de vacaciones: DD de Mes del AAAA",
+    "Regreso de vacaciones: DD de Mes del AAAA",
+    "Total: N días"
+];
+
+const VACATION_TEMPLATE_EXAMPLE = "Inicio de vacaciones: 04 de Enero del 2027";
+
+
 // Texto de la respuesta automatica a una solicitud con fechas
 // incorrectas. El ejemplo lleva las etiquetas de la solicitud, pero
 // la marca del final hace que el script ignore este mensaje y no lo
@@ -5584,13 +5600,12 @@ function buildInvalidRequestReply_(problems, marker) {
         "",
         ...problems.map(problem => "- " + problem),
         "",
-        "Por favor envía una nueva solicitud con las fechas corregidas " +
-            "y esta estructura:",
+        "Envía una nueva solicitud con el mismo asunto. Copia estas " +
+            "líneas, pégalas en tu correo y reemplaza los datos:",
         "",
-        "Inicio de vacaciones: 04 de Enero del 2027",
-        "Fin de vacaciones: 11 de Enero del 2027",
-        "Regreso de vacaciones: 12 de Enero del 2027",
-        "Total: 6 días",
+        ...VACATION_TEMPLATE_LINES,
+        "",
+        "Por ejemplo: " + VACATION_TEMPLATE_EXAMPLE,
         "",
         "Este mensaje se generó automáticamente.",
         marker
@@ -5625,13 +5640,11 @@ function buildInvalidRequestReplyHtml_(problems, marker) {
         '</td></tr>'
     ).join("");
 
-    const exampleRow = (label, value) =>
-        '<tr>' +
-            '<td style="padding:6px 14px;' + font + 'font-size:13px;' +
-                'color:#6B7280;white-space:nowrap;">' + label + '</td>' +
-            '<td style="padding:6px 14px;' + font + 'font-size:14px;' +
-                'color:#111827;font-weight:bold;">' + value + '</td>' +
-        '</tr>';
+    // Una linea de la plantilla por <div>: al copiarla y pegarla en el
+    // correo queda como texto simple, una linea por campo.
+    const templateLines = VACATION_TEMPLATE_LINES.map(line =>
+        '<div>' + escapeHtml_(line) + '</div>'
+    ).join("");
 
     return htmlEmoji_('<div style="background:#F3F4F6;padding:24px 8px;">' +
         '<table role="presentation" align="center" width="100%" ' +
@@ -5666,22 +5679,20 @@ function buildInvalidRequestReplyHtml_(problems, marker) {
                 '📝 Cómo corregirla</td></tr>' +
             '<tr><td style="padding:8px 28px 0 28px;' + font +
                 'font-size:14px;color:#374151;line-height:1.6;">' +
-                'Envía una nueva solicitud, con el mismo asunto, usando ' +
-                'esta estructura:</td></tr>' +
+                'Envía una nueva solicitud con el mismo asunto. ' +
+                '<strong>Copia estas líneas, pégalas en tu correo y ' +
+                'reemplaza los datos por los tuyos:</strong></td></tr>' +
             '<tr><td style="padding:12px 28px 0 28px;">' +
-                '<table role="presentation" width="100%" cellpadding="0" ' +
-                    'cellspacing="0" style="background:#F9FAFB;' +
-                    'border:1px solid #E5E7EB;border-radius:8px;">' +
-                    exampleRow("Inicio de vacaciones", "04 de Enero del 2027") +
-                    exampleRow("Fin de vacaciones", "11 de Enero del 2027") +
-                    exampleRow("Regreso de vacaciones", "12 de Enero del 2027") +
-                    exampleRow("Total", "6 días") +
-                '</table>' +
+                '<div style="background:#F9FAFB;border:1px solid #E5E7EB;' +
+                    'border-radius:8px;padding:14px 18px;' + font +
+                    'font-size:14px;color:#111827;line-height:2;">' +
+                    templateLines +
+                '</div>' +
             '</td></tr>' +
             '<tr><td style="padding:12px 28px 24px 28px;' + font +
                 'font-size:13px;color:#6B7280;line-height:1.6;">' +
-                'Escribe cada fecha con día, mes y año. Los datos de ' +
-                'arriba son solo un ejemplo.</td></tr>' +
+                'Escribe cada fecha con día, mes y año. Por ejemplo: ' +
+                escapeHtml_(VACATION_TEMPLATE_EXAMPLE) + '</td></tr>' +
 
             // Pie
             '<tr><td style="padding:16px 28px;background:#F9FAFB;' +
