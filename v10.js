@@ -2730,15 +2730,20 @@ function parseAssignmentDate_(value) {
     let month;
     let year;
 
+    // "6 de enero de 2027", "06 de Enero del 2027", "06 Enero 2027",
+    // "6 ene 2027" (el mes puede ir abreviado a 3 o mas letras).
     let match = normalized.match(
-        /^(\d{1,2}) de ([a-z]+) del? (\d{4})$/
+        /^(\d{1,2})\s+(?:de\s+)?([a-z]+)[.,]?\s+(?:del?\s+)?(\d{4})$/
     );
 
     if (match) {
         day = Number(match[1]);
         month = ATTENDANCE.monthNames
             .map(normalizeText_)
-            .indexOf(match[2]) + 1;
+            .findIndex(name =>
+                name === match[2] ||
+                (match[2].length >= 3 && name.startsWith(match[2]))
+            ) + 1;
         year = Number(match[3]);
     } else {
         match = normalized.match(
@@ -5476,9 +5481,14 @@ function splitQuotedText_(body) {
 }
 
 
-// Lee los campos de una solicitud: "Inicio de vacaciones: ...",
-// "Fin de vacaciones: ...", "Regreso de vacaciones: ...",
-// "Total: ...". Si un campo se repite, se queda con el primero.
+// Lee los campos de una solicitud: "Inicio de vacaciones", "Fin de
+// vacaciones", "Regreso de vacaciones" y "Total". Si un campo se
+// repite, se queda con el primero. Acepta:
+//   - "Inicio de vacaciones: 06 de Enero del 2027" (con dos puntos)
+//   - "Inicio de vacaciones 06 de Enero del 2027" (sin dos puntos, o
+//     con tabuladores: asi llegan las tablas del correo)
+//   - la etiqueta en una linea y el valor en la siguiente
+//   - vinetas, numeracion y negritas antes de la etiqueta
 function parseVacationFields_(text) {
     const keys = {
         "inicio de vacaciones": "startText",
@@ -5487,33 +5497,67 @@ function parseVacationFields_(text) {
         "total": "totalText"
     };
 
+    const labelPattern =
+        /^(inicio de vacaciones|fin de vacaciones|regreso de vacaciones|total)(?=[\s:|\-–—]|$)[\s:|\-–—]*(.*)$/i;
+
+    const stripLead = line =>
+        line.replace(/^[^A-Za-zÁÉÍÓÚÜáéíóúüÑñ0-9]+/, "");
+
+    const lines = String(text)
+        .split(/\r?\n/)
+        .map(raw => raw.replace(/^[\s>]+/, "").replace(/[*_]/g, "").trim());
+
     const fields = {};
 
-    String(text).split(/\r?\n/).forEach(rawLine => {
-        const line = rawLine.replace(/^[\s>]+/, "");
-        const index = line.indexOf(":");
+    lines.forEach((line, index) => {
+        const match = stripLead(line).match(labelPattern);
 
-        if (index < 0) return;
+        if (!match) return;
 
-        // Quita negritas y vinetas ("* ", "• ", "- ", "1. ") antes
-        // de la etiqueta: Gmail convierte las listas del correo en
-        // lineas con vineta en el texto plano.
-        const label = normalizeText_(
-            line.slice(0, index).replace(/[*_]/g, "")
-        ).replace(/^[^a-z]+/, "");
+        const key = keys[match[1].toLowerCase()];
 
-        const key = keys[label];
+        if (key in fields) return;
 
-        if (key && !(key in fields)) {
-            fields[key] = line.slice(index + 1)
-                .replace(/[*_]/g, "")
-                .trim();
+        let value = match[2].trim();
+
+        // Etiqueta y valor en lineas distintas (listas y tablas).
+        if (value === "") {
+            for (
+                let next = index + 1;
+                next < lines.length && next <= index + 4;
+                next++
+            ) {
+                if (lines[next] === "") continue;
+
+                if (!labelPattern.test(stripLead(lines[next]))) {
+                    value = lines[next].replace(/^[|:\-–—\s]+/, "");
+                }
+
+                break;
+            }
         }
+
+        // Quita barras sobrantes de las tablas ("| valor |").
+        fields[key] = value.replace(/[|\s]+$/, "");
     });
 
     return fields;
 }
 
+
+// Convierte una frase ya normalizada en un patron que tolera genero y
+// numero: "registradas correctamente en el sistema" tambien reconoce
+// "registrado correctamente en el sistema" y "registrada ...".
+function phraseToRegex_(phrase) {
+    const words = phrase.split(" ").map(word => {
+        const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const match = escaped.match(/^(.{4,}?)(?:as|os|a|o)$/);
+
+        return match ? match[1] + "(?:as|os|a|o)" : escaped;
+    });
+
+    return new RegExp(words.join("\\s+"));
+}
 
 // "Falta la fecha de inicio." / "No se entiende la fecha de fin (...)."
 function describeDateProblem_(label, text) {
@@ -5760,10 +5804,14 @@ function processVacationEmails_(dryRun) {
             .filter(Boolean)
     );
 
+    // Frases de confirmacion: se comparan sin mayusculas ni acentos y
+    // tolerando genero y numero ("registradas", "registrado", ...).
     const phrases = String(config.getRange("B9").getDisplayValue())
         .split(/[;\n]+/)
         .map(phrase => normalizeText_(phrase))
         .filter(Boolean);
+
+    const phraseMatchers = phrases.map(phraseToRegex_);
 
     if (hrEmails.size === 0 || phrases.length === 0) {
         throw new Error(
@@ -5905,11 +5953,20 @@ function processVacationEmails_(dryRun) {
             if (hrEmails.has(sender)) {
                 const own = normalizeText_(text.own);
 
-                if (phrases.some(phrase => own.includes(phrase))) {
+                if (phraseMatchers.some(matcher => matcher.test(own))) {
                     confirmations.push({
                         date: message.getDate(),
                         quoted: parseVacationFields_(text.quoted)
                     });
+
+                } else if (dryRun) {
+                    // Ayuda a ver por que un correo de RH no cuenta
+                    // como confirmacion.
+                    console.log(
+                        mode + "HR MESSAGE WITHOUT CONFIRMATION PHRASE | " +
+                        "from: " + sender + " | text: " +
+                        text.own.replace(/\s+/g, " ").trim().slice(0, 240)
+                    );
                 }
 
                 return;

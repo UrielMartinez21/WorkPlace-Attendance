@@ -511,7 +511,7 @@ Regreso de vacaciones: 12 de Enero del 2027
 Total: 6 días
 ```
 
-Las etiquetas se leen sin importar mayúsculas, acentos, negritas ni viñetas (el correo puede traer los campos como lista). Las fechas se aceptan como `04 de Enero del 2027`, `4 de enero de 2027` o `04/01/2027`. Solo se lee lo que el remitente escribió: el texto citado de respuestas anteriores se ignora.
+Las etiquetas se leen sin importar mayúsculas, acentos, negritas ni viñetas. Pueden ir con dos puntos (`Inicio de vacaciones: 06 de Enero del 2027`), sin ellos o separadas por tabuladores o barras (como llegan las tablas del correo), o con el valor en la línea siguiente. Las fechas se aceptan como `04 de Enero del 2027`, `4 de enero de 2027`, `06 Enero 2027`, `6 ene 2027` (el mes puede ir abreviado a tres letras o más) y `04/01/2027`. Solo se lee lo que el remitente escribió: el texto citado de respuestas anteriores se ignora.
 
 ### Cómo decide
 
@@ -519,7 +519,7 @@ Las etiquetas se leen sin importar mayúsculas, acentos, negritas ni viñetas (e
 2. **Una solicitud por mensaje.** Gmail agrupa en un mismo hilo los correos con el mismo asunto, así que cada mensaje con las fechas se trata como una solicitud distinta.
 3. **Empleado.** Por el correo del remitente contra `Employees!G` (`Email`). Un remitente desconocido no se registra.
 4. **Identidad de una vacación.** `empleado + fecha de inicio + fecha de fin`. Si ya existe esa fila (también si la escribiste a mano) se actualiza; si no, se crea. Procesar los mismos correos varias veces no duplica nada.
-5. **Estado.** `PENDIENTE` al llegar la solicitud. Pasa a `APROBADO` cuando alguien de `Config!B8` responde en el hilo con una frase de `Config!B9` (la frase debe estar en lo que RH escribió, no en el texto citado). Solo cambia de `PENDIENTE` a `APROBADO`: una fila con cualquier otro estado, por ejemplo `RECHAZADO` puesto a mano, no se toca.
+5. **Estado.** `PENDIENTE` al llegar la solicitud. Pasa a `APROBADO` cuando alguien de `Config!B8` responde en el hilo con una frase de `Config!B9` (la frase debe estar en lo que RH escribió, no en el texto citado). La comparación ignora mayúsculas y acentos y tolera género y número: la frase `registradas correctamente en el sistema` también reconoce `ha sido registrado correctamente en el sistema`. Si RH usa una redacción distinta, agrégala en `Config!B9` separada por punto y coma. Solo cambia de `PENDIENTE` a `APROBADO`: una fila con cualquier otro estado, por ejemplo `RECHAZADO` puesto a mano, no se toca.
 6. **Qué confirmación corresponde a qué solicitud.** Si el correo de RH cita las fechas, se usa la solicitud que coincide. Si no cita nada, la última solicitud anterior a esa respuesta. Dos solicitudes en un mismo hilo se confirman por separado.
 
 ### Validaciones
@@ -561,7 +561,7 @@ Si faltan las dos, la respuesta lista las dos.
 2. Captura el correo de cada empleado en `Employees!G`.
    `setupAttendanceTracker` solo escribe `Config!A8:B9` si esas celdas están vacías. Si ya tenían otro contenido no lo sobrescribe y deja una advertencia en el registro: cámbialas a mano (`A8` = `HR Emails` con el correo en `B8`, `A9` = `HR Confirmation Phrases` con las frases en `B9`). Si `A8` o `A9` no tienen esas etiquetas, el registro de vacaciones se detiene con un error en lugar de leer datos equivocados.
 3. Revisa `Config!B8` (correo de RH) y `Config!B9` (frases de confirmación).
-4. Ejecuta `previewVacationEmails` y acepta el permiso de Gmail. Para cada hilo muestra una línea `THREAD`, y para cada mensaje que no reconoce como solicitud ni como confirmación de RH una línea `NOT RECOGNIZED` con el remitente y los primeros 240 caracteres de lo que escribió (solo en la simulación). Si el registro dice `threads: 1` pero no crea nada, esas líneas indican por qué. El registro de ejecución muestra para cada solicitud la acción (`CREATE`, `UPDATE`, `UNCHANGED`), el estado y las notas, y al final las que necesitan revisión. No escribe en la hoja.
+4. Ejecuta `previewVacationEmails` y acepta el permiso de Gmail. Para cada hilo muestra una línea `THREAD`, y para cada correo de RH que no trae una frase de confirmación una línea `HR MESSAGE WITHOUT CONFIRMATION PHRASE` con lo que escribió, y para cada mensaje que no reconoce como solicitud ni como confirmación de RH una línea `NOT RECOGNIZED` con el remitente y los primeros 240 caracteres de lo que escribió (solo en la simulación). Si el registro dice `threads: 1` pero no crea nada, esas líneas indican por qué. El registro de ejecución muestra para cada solicitud la acción (`CREATE`, `UPDATE`, `UNCHANGED`), el estado y las notas, y al final las que necesitan revisión. No escribe en la hoja.
 5. Cuando la simulación coincida con lo esperado, ejecuta `registerVacationsFromEmail`.
 6. Opcional: crea un activador de tiempo para `registerVacationsFromEmail` cada 15 a 30 minutos.
 
