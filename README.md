@@ -126,7 +126,7 @@ El resto de las funciones terminan en `_` y son internas: no hay que ejecutarlas
 10. Aplica colores y filtro a `Attendance`.
 11. Marca el día en la pestaña del mes.
 12. Envía el correo, si hay destinatarios y algo que reportar.
-13. En modo diario, publica el aviso en el grupo de Chat.
+13. En modo diario, actualiza la pestaña `Holidays`: marca como `CONCLUIDO` los festivos que ya pasaron y elimina los de hace un año o más.
 14. Refresca el dashboard. Si falla, solo deja una advertencia: la asistencia ya está guardada.
 
 ### Fecha que se procesa
@@ -241,6 +241,8 @@ Columnas: `Date`, `Country`, `Name`.
 - `importHolidays` la llena desde los calendarios públicos de Google. Después puedes editarla a mano para añadir o quitar festivos.
 - Una fila con fecha o país inválidos **detiene** la ejecución e indica la fila.
 - Si no hay festivos cargados para el año procesado, la ejecución continúa y deja una advertencia.
+- **`Status`** (columna D) no se edita a mano. Los festivos con fecha anterior a hoy quedan `CONCLUIDO`, con el texto en gris claro y el estado en una etiqueta gris, igual que las vacaciones completadas. Los de hoy y los futuros quedan vacíos. Lo escribe `runDailyAttendance` en cada ejecución diaria, además de `setupAttendanceTracker` y `importHolidays`.
+- **Limpieza automática.** En cada ejecución de `runDailyAttendance` se eliminan los festivos de hace un año o más: un festivo del 25 de diciembre de 2025 se elimina el 25 de diciembre de 2026 (`HOLIDAYS_RETENTION_MONTHS`, 12 meses). Una fila con fecha vacía o ilegible no se elimina. Las filas que quedan suben para no dejar huecos y cada fila eliminada queda en el registro de ejecución (`Holiday removed | ...`); se puede recuperar desde *Archivo → Historial de versiones*. La actualización y la limpieza ocurren al final de la ejecución, cuando ya se tomó la asistencia y se envió el correo, y solo en la ejecución diaria: `runAttendanceForDate` no las hace, para no perder festivos al reprocesar una fecha antigua.
 
 ### `WhatsApp`
 

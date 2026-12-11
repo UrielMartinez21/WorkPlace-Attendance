@@ -570,6 +570,20 @@ function setupAttendanceTracker() {
             .build()
     );
 
+    // Status (columna D) de los festivos que ya pasaron y colores.
+    // La limpieza de festivos viejos la hace la ejecucion diaria de
+    // asistencia.
+    formatHolidaysSheet_(holidays);
+
+    refreshHolidaysStatus_(
+        holidays,
+        Utilities.formatDate(
+            new Date(),
+            ATTENDANCE.timezone,
+            "yyyy-MM-dd"
+        )
+    );
+
     // WHATSAPP: quien atiende los mensajes de WhatsApp cada dia.
     // No se fuerza formato texto en la fecha: se aceptan fechas
     // reales de Sheets o texto ("2026-01-05", "5 de enero de 2026").
@@ -686,6 +700,7 @@ function setupAttendanceTracker() {
     holidays.setColumnWidth(1, 130);
     holidays.setColumnWidth(2, 110);
     holidays.setColumnWidth(3, 350);
+    holidays.setColumnWidth(4, 150);
 
     whatsapp.setColumnWidth(1, 330);
     whatsapp.setColumnWidth(2, 200);
@@ -1494,6 +1509,18 @@ function importHolidays(year) {
 
         sheet.getRange(2, 1, sheet.getLastRow() - 1, 1)
             .setNumberFormat(ATTENDANCE.dateFormat);
+
+        // El orden cambio: se vuelve a escribir el Status de cada fila.
+        formatHolidaysSheet_(sheet);
+
+        refreshHolidaysStatus_(
+            sheet,
+            Utilities.formatDate(
+                new Date(),
+                ATTENDANCE.timezone,
+                "yyyy-MM-dd"
+            )
+        );
     }
 
     newRows
@@ -2292,6 +2319,22 @@ function runAttendanceInternal_(mode) {
         // Festivos de hoy y del siguiente dia habil.
         getHolidayNotice_(holidaySheet, date)
     );
+
+    // Pestana Holidays: Status de los festivos que ya pasaron y
+    // limpieza de los de hace un ano o mas. Solo en la ejecucion
+    // diaria (no al reprocesar una fecha). Ya se leyeron los festivos
+    // de esta ejecucion, asi que no la afecta.
+    if (usingToday) {
+        try {
+            formatHolidaysSheet_(holidaySheet);
+            purgeExpiredHolidays_(holidaySheet, date);
+            refreshHolidaysStatus_(holidaySheet, date);
+        } catch (error) {
+            console.warn(
+                "Holidays tab update failed: " + error.message
+            );
+        }
+    }
 
     // El dashboard no debe impedir que la asistencia ya
     // guardada se considere completada.
@@ -7364,4 +7407,156 @@ function alertWhatsappRunningOut_(sheet, today, spreadsheetUrl) {
         "WhatsApp alert sent to: " + recipients.join(", ") +
         " | " + detail
     );
+}
+
+// ========================================
+// 28. HOLIDAYS TAB: STATUS AND CLEANUP
+// ========================================
+
+// Meses que se conserva un festivo en la pestana Holidays despues de su
+// fecha. Pasado ese tiempo la fila se elimina (12 meses = 1 ano).
+const HOLIDAYS_RETENTION_MONTHS = 12;
+
+
+// Pestana Holidays: columna D "Status" y colores. Los festivos que ya
+// pasaron quedan CONCLUIDO y en gris claro, igual que las vacaciones
+// completadas. Solo reemplaza sus propias reglas de formato condicional;
+// las que hayas agregado tu se conservan.
+function formatHolidaysSheet_(sheet) {
+    if (sheet.getMaxColumns() < 4) {
+        sheet.insertColumnsAfter(
+            sheet.getMaxColumns(),
+            4 - sheet.getMaxColumns()
+        );
+    }
+
+    sheet.getRange("D1").setValue("Status");
+
+    // El encabezado nuevo toma el formato del de la columna C.
+    sheet.getRange("C1").copyTo(
+        sheet.getRange("D1"),
+        SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
+        false
+    );
+
+    const owned = ["A2:C1000", "A2:D1000", "D2:D1000"];
+
+    const kept = sheet.getConditionalFormatRules().filter(rule =>
+        !rule.getRanges().some(range =>
+            owned.includes(range.getA1Notation())
+        )
+    );
+
+    const colors = ATTENDANCE.colors;
+
+    const rules = [
+        SpreadsheetApp.newConditionalFormatRule()
+            .whenTextEqualTo("CONCLUIDO")
+            .setBackground(colors.holiday)
+            .setFontColor(colors.holidayText)
+            .setBold(true)
+            .setRanges([sheet.getRange("D2:D1000")])
+            .build(),
+
+        // Festivos concluidos: texto gris en fecha, pais y nombre.
+        SpreadsheetApp.newConditionalFormatRule()
+            .whenFormulaSatisfied('=$D2="CONCLUIDO"')
+            .setFontColor("#9CA3AF")
+            .setRanges([sheet.getRange("A2:C1000")])
+            .build()
+    ];
+
+    sheet.setConditionalFormatRules(rules.concat(kept));
+
+    sheet.getRange("D2:D1000").setHorizontalAlignment("center");
+}
+
+
+// Escribe la columna Status de la pestana Holidays: CONCLUIDO si la
+// fecha es anterior a "today"; vacio si es hoy o posterior. Una fila con
+// fecha ilegible conserva lo que tenga. Solo escribe si algo cambia.
+function refreshHolidaysStatus_(sheet, today) {
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow < 2) {
+        return;
+    }
+
+    const values = sheet.getRange(2, 1, lastRow - 1, 4).getValues();
+
+    let changed = false;
+
+    const statuses = values.map(row => {
+        const current = String(row[3]).trim();
+        const date = parseAssignmentDate_(row[0]);
+
+        const status = date
+            ? (date < today ? "CONCLUIDO" : "")
+            : current;
+
+        if (status !== current) changed = true;
+
+        return [status];
+    });
+
+    if (changed) {
+        sheet.getRange(2, 4, statuses.length, 1).setValues(statuses);
+    }
+}
+
+
+// Elimina de la pestana Holidays los festivos de hace
+// HOLIDAYS_RETENTION_MONTHS meses o mas (un festivo del 25 de diciembre
+// de 2025 se elimina el 25 de diciembre de 2026). Una fila con fecha
+// vacia o ilegible no se elimina. No borra filas de la hoja: reescribe
+// A:D y limpia el sobrante. Devuelve cuantas filas elimino.
+function purgeExpiredHolidays_(sheet, today) {
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow < 2) {
+        return 0;
+    }
+
+    const cutoff = subtractMonths_(today, HOLIDAYS_RETENTION_MONTHS);
+
+    const rows = sheet.getRange(2, 1, lastRow - 1, 4).getValues();
+
+    const kept = [];
+    const removed = [];
+
+    rows.forEach(row => {
+        const date = parseAssignmentDate_(row[0]);
+
+        if (date && date <= cutoff) {
+            removed.push(row);
+        } else {
+            kept.push(row);
+        }
+    });
+
+    if (removed.length === 0) {
+        return 0;
+    }
+
+    removed.forEach(row =>
+        console.log(
+            "Holiday removed | " + parseAssignmentDate_(row[0]) + " | " +
+            row[1] + " | " + row[2]
+        )
+    );
+
+    if (kept.length > 0) {
+        sheet.getRange(2, 1, kept.length, 4).setValues(kept);
+    }
+
+    sheet.getRange(2 + kept.length, 1, removed.length, 4).clearContent();
+
+    SpreadsheetApp.flush();
+
+    console.log(
+        "Holidays purge: " + removed.length + " row(s) dated " +
+        cutoff + " or earlier were removed."
+    );
+
+    return removed.length;
 }
