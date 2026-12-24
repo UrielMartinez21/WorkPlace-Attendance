@@ -178,11 +178,12 @@ Las fechas que se capturan a mano usan el mismo formato legible en todas las pes
 | `B8` | Correos de RH que confirman las vacaciones (`HR Emails`), separados por coma o punto y coma. Por defecto `beneficiosgch@s4learning.com`. Ver sección 16. | Texto |
 | `B9` | Frases con las que RH confirma el registro (`HR Confirmation Phrases`), separadas por punto y coma. Por defecto `registradas correctamente en el sistema`. | Texto |
 | `B10` | Responder en el hilo cuando las fechas de una solicitud no coinciden (`Reply To Invalid Requests`): `YES` o `NO`. Por defecto `YES`. | Texto |
+| `B13` | Mover a la papelera de Gmail el hilo de una solicitud ya aprobada por RH (`Trash Approved Request Emails`): `YES` o `NO`. Por defecto `YES`. Ver sección 16. | Texto |
 | `B12` | Destinatarios del aviso de que la pestaña `WhatsApp` se queda sin registros (`WhatsApp Alert Emails`), separados por coma o punto y coma. Vacía = la cuenta que ejecuta el script. `NO` = no enviar. | Texto |
 | `B11` | Destinatarios del correo de resumen de `registerVacationsFromEmail` (`Vacation Summary Emails`), separados por coma o punto y coma. Vacía = la cuenta que ejecuta el script. `NO` = no enviar. | Texto |
 | `B7` | Empleados exentos de reportar asistencia (`Exempt Employees`). Vacía = nadie está exento. | Nombres separados por coma, punto y coma o salto de línea |
 
-Las celdas `B2:B12` se fuerzan a formato texto para que Sheets no convierta la fecha ni la hora.
+Las celdas `B2:B13` se fuerzan a formato texto para que Sheets no convierta la fecha ni la hora.
 
 **Lista de áreas (`C2:C50`).** La columna `C` (encabezado `Areas`) guarda las áreas disponibles, una por celda. Alimenta la lista desplegable de `Employees!E`. Escríbelas a mano; el script solo crea el encabezado.
 
@@ -574,6 +575,18 @@ Si faltan las dos, la respuesta lista las dos.
 - **Vista previa.** Ejecuta `sendTestInvalidRequestReply` para recibir un ejemplo en tu propio correo (asunto `[PRUEBA] Respuesta automática de vacaciones`), sin escribir a ningún empleado ni tocar la hoja. Pide el permiso `userinfo.email` para conocer tu dirección.
 - La respuesta sale de la cuenta que ejecuta el script, con el nombre "Control de asistencia".
 - Otras inconsistencias (regreso o total que no coinciden, traslape) no se responden: quedan como notas `⚠` en `Vacations`.
+### Limpieza de la bandeja: papelera de los hilos aprobados
+
+Para no llenar la bandeja, cuando RH confirma una solicitud y la fila queda `APROBADO`, el hilo de Gmail se mueve a la **papelera** en esa misma ejecución de `registerVacationsFromEmail`.
+
+- **Papelera, no borrado permanente.** El hilo se puede recuperar desde la papelera de Gmail durante 30 días; después Gmail lo elimina solo. La columna `Source` apunta a ese hilo, así que pasados los 30 días el enlace deja de abrir.
+- **Solo si todas las solicitudes del hilo quedaron aprobadas.** Gmail agrupa en un mismo hilo los correos con el mismo asunto. Si el hilo tiene otra solicitud pendiente, con revisión o sin confirmar, el hilo se conserva. También se conserva si RH confirmó pero la fila tiene otro estado final (por ejemplo `RECHAZADO` puesto a mano).
+- **Se eliminan todos los mensajes del hilo,** incluidas las respuestas del jefe ("Adelante") y la confirmación de RH.
+- **Interruptor:** `Config!B13` (`YES` o `NO`, con la etiqueta `Trash Approved Request Emails` en `A13`). Si `A13` tiene otra etiqueta, no se envía nada a la papelera.
+- **Simulación:** `previewVacationEmails` no mueve nada. Escribe `TRASH thread (...)` en el registro con los hilos que se enviarían a la papelera, para que lo revises antes. Con `B13` en `NO` aparece `TRASH skipped`.
+- **Primera vez:** la primera ejecución con `B13` en `YES` envía a la papelera todos los hilos ya aprobados dentro de la ventana de 14 días.
+- El correo de resumen indica cuántos hilos se enviaron a la papelera.
+
 ### Correo de resumen de cada ejecución
 
 Cuando `registerVacationsFromEmail` corre en un activador no se ve el registro de ejecución, así que al terminar envía un correo con lo que ocurrió:
@@ -592,7 +605,7 @@ Reglas:
 - Si el envío del resumen falla, el registro ya hecho no se afecta: solo queda una advertencia.
 
 ### Cómo usarlo
-1. Copia `v10.js` y `appsscript.json` y ejecuta `setupAttendanceTracker`. Crea `Employees!G`, `Vacations!F:G` y `Config!A8:B12`.
+1. Copia `v10.js` y `appsscript.json` y ejecuta `setupAttendanceTracker`. Crea `Employees!G`, `Vacations!F:G` y `Config!A8:B13`.
 2. Captura el correo de cada empleado en `Employees!G`.
    `setupAttendanceTracker` solo escribe `Config!A8:B9` si esas celdas están vacías. Si ya tenían otro contenido no lo sobrescribe y deja una advertencia en el registro: cámbialas a mano (`A8` = `HR Emails` con el correo en `B8`, `A9` = `HR Confirmation Phrases` con las frases en `B9`). Si `A8` o `A9` no tienen esas etiquetas, el registro de vacaciones se detiene con un error en lugar de leer datos equivocados.
 3. Revisa `Config!B8` (correo de RH) y `Config!B9` (frases de confirmación).

@@ -262,7 +262,7 @@ function setupAttendanceTracker() {
     // Forzar formato texto en cada ejecución para
     // evitar que Sheets convierta la fecha (B2) o
     // la hora (B5) a otro tipo de dato.
-    config.getRange("B2:B12")
+    config.getRange("B2:B13")
         .setNumberFormat("@");
 
     if (config.getLastRow() === 0) {
@@ -351,14 +351,25 @@ function setupAttendanceTracker() {
         config.getRange("A12").setValue("WhatsApp Alert Emails");
     }
 
-    // Si A8 a A12 ya tenian otro contenido, el setup no lo
+    // Mover a la papelera el hilo de una solicitud ya aprobada por RH
+    // (YES o NO). Solo se escribe si esta vacio.
+    if (!config.getRange("A13").getValue()) {
+        config.getRange("A13").setValue("Trash Approved Request Emails");
+    }
+
+    if (!config.getRange("B13").getValue()) {
+        config.getRange("B13").setValue("YES");
+    }
+
+    // Si A8 a A13 ya tenian otro contenido, el setup no lo
     // sobrescribe: se avisa para que lo cambies a mano.
     [
         ["A8", "HR Emails", "B8"],
         ["A9", "HR Confirmation Phrases", "B9"],
         ["A10", "Reply To Invalid Requests", "B10"],
         ["A11", "Vacation Summary Emails", "B11"],
-        ["A12", "WhatsApp Alert Emails", "B12"]
+        ["A12", "WhatsApp Alert Emails", "B12"],
+        ["A13", "Trash Approved Request Emails", "B13"]
     ].forEach(([cell, label, valueCell]) => {
         const current = String(config.getRange(cell).getValue());
 
@@ -1118,6 +1129,13 @@ function subtractMonths_(date, months) {
     return target.toISOString().slice(0, 10);
 }
 
+
+// "APROBADO", "aprobada" o "APPROVED" -> true.
+function isApprovedStatus_(status) {
+    return ["aprobado", "aprobada", "approved"].includes(
+        normalizeText_(status)
+    );
+}
 
 // Elimina de la pestana Vacations las filas cuya fecha de fin es
 // igual o anterior a "today" menos VACATION_RETENTION_MONTHS (hoy 23 de
@@ -6004,6 +6022,25 @@ function processVacationEmails_(dryRun) {
 
     const replyMarkerKey = normalizeText_(settings.replyMarker);
 
+    // Mover a la papelera los hilos cuyas solicitudes ya aprobo RH
+    // (Config!B13). Si A13 no tiene la etiqueta esperada, queda
+    // desactivado.
+    const trashLabelOk =
+        normalizeText_(config.getRange("A13").getDisplayValue()) ===
+        "trash approved request emails";
+
+    const trashEnabled = trashLabelOk &&
+        ["yes", "si", "true", "1"].includes(
+            normalizeText_(config.getRange("B13").getDisplayValue())
+        );
+
+    if (!trashLabelOk) {
+        console.warn(
+            "Config!A13 is not \"Trash Approved Request Emails\": " +
+            "approved request emails are not moved to the trash."
+        );
+    }
+
     // Correos de RH y frases de confirmacion (Config!B8, B9).
     const hrEmails = new Set(
         String(config.getRange("B8").getDisplayValue())
@@ -6117,13 +6154,13 @@ function processVacationEmails_(dryRun) {
     });
     const summary = {
         created: 0, updated: 0, unchanged: 0,
-        review: 0, ignored: 0, replied: 0
+        review: 0, ignored: 0, replied: 0, trashed: 0
     };
 
     // Detalle de lo ocurrido en esta ejecucion, para el correo de
     // resumen de registerVacationsFromEmail.
     const events = {
-        created: [], updated: [], review: [], replies: []
+        created: [], updated: [], review: [], replies: [], trashed: []
     };
 
     const isPending = status =>
@@ -6136,6 +6173,10 @@ function processVacationEmails_(dryRun) {
         // Fechas de las respuestas automaticas que este script ya
         // envio en el hilo (llevan la marca de settings.replyMarker).
         const autoReplyDates = [];
+
+        // Indices de las solicitudes de este hilo que ya quedaron
+        // APROBADAS con la confirmacion de RH.
+        const approvedRequests = new Set();
 
         console.log(
             mode + "THREAD | messages: " +
@@ -6561,11 +6602,19 @@ function processVacationEmails_(dryRun) {
                 if (changes.length === 0) {
                     summary.unchanged++;
 
+                    if (isConfirmed && isApprovedStatus_(status)) {
+                        approvedRequests.add(requestIndex);
+                    }
+
                     console.log(mode + "UNCHANGED | " + describe);
                     return;
                 }
 
                 summary.updated++;
+
+                if (isConfirmed && isApprovedStatus_(status)) {
+                    approvedRequests.add(requestIndex);
+                }
 
                 events.updated.push({
                     name: name,
@@ -6630,6 +6679,10 @@ function processVacationEmails_(dryRun) {
 
             summary.created++;
 
+            if (isConfirmed && isApprovedStatus_(status)) {
+                approvedRequests.add(requestIndex);
+            }
+
             events.created.push({
                 name: name,
                 start: request.start,
@@ -6673,6 +6726,37 @@ function processVacationEmails_(dryRun) {
                 blank: false
             });
         });
+
+        // Si todas las solicitudes del hilo quedaron aprobadas por RH,
+        // el hilo ya no hace falta en la bandeja: se mueve a la
+        // papelera (se puede recuperar durante 30 dias). Si queda alguna
+        // pendiente, con revision o ignorada, el hilo se conserva.
+        if (
+            requests.length > 0 &&
+            approvedRequests.size === requests.length
+        ) {
+            if (!trashEnabled) {
+                console.log(
+                    mode + "TRASH skipped (disabled in Config!B13) | " +
+                    thread.getPermalink()
+                );
+
+            } else {
+                summary.trashed++;
+
+                events.trashed.push({ source: thread.getPermalink() });
+
+                console.log(
+                    mode + "TRASH thread (" + requests.length +
+                    " request(s) approved by HR) | " +
+                    thread.getPermalink()
+                );
+
+                if (!dryRun) {
+                    thread.moveToTrash();
+                }
+            }
+        }
     });
 
     if (!dryRun) {
@@ -6685,7 +6769,8 @@ function processVacationEmails_(dryRun) {
         " | unchanged: " + summary.unchanged +
         " | needs review: " + summary.review +
         " | ignored (old): " + summary.ignored +
-        " | replies: " + summary.replied
+        " | replies: " + summary.replied +
+        " | trashed: " + summary.trashed
     );
 
     return { summary: summary, events: events };
@@ -6907,6 +6992,14 @@ function buildVacationSummaryText_(events, review, url) {
         lines.push("");
     }
 
+    if (events.trashed.length) {
+        lines.push(
+            "Hilos enviados a la papelera (solicitudes aprobadas por " +
+            "RH): " + events.trashed.length
+        );
+        lines.push("");
+    }
+
     lines.push(url);
 
     return lines.join("\n");
@@ -7072,6 +7165,15 @@ function buildVacationSummaryHtml_(events, review, url) {
                     colors.unregistered, colors.unregisteredText,
                     ["Destinatario", "Motivo", "Correo"],
                     replyRows)
+                : "") +
+
+            (events.trashed.length
+                ? '<tr><td style="padding:18px 28px 0 28px;' + font +
+                    'font-size:13px;color:#6B7280;line-height:1.6;">' +
+                    '🗑️ ' + events.trashed.length + ' hilo(s) de ' +
+                    'solicitudes aprobadas por RH se movieron a la ' +
+                    'papelera de Gmail (se pueden recuperar durante 30 ' +
+                    'días).</td></tr>'
                 : "") +
 
             '<tr><td align="center" style="padding:28px;">' +
