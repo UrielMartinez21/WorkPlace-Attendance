@@ -230,7 +230,7 @@ Columnas: `Employee`, `Start Date`, `End Date`, `Status`, `Progress`, `Source` y
   | `-` | `PENDIENTE` o `RECHAZADO`. |
   | `REVISAR FECHAS` | Las fechas no se pueden leer. |
 
-- **Limpieza automática.** Cada vez que corre `postDailyNotice` (incluso a mano), se eliminan las filas cuya fecha de fin es anterior a hace 1 mes (`VACATION_RETENTION_MONTHS`), sea cual sea su `Status`. Una fila que termina exactamente hace 1 mes todavía se conserva. Las filas con fecha de fin vacía o ilegible no se eliminan. Las filas que quedan conservan su orden y se suben para no dejar huecos; la columna `Progress`, las listas desplegables y los colores no se alteran. Cada fila eliminada queda escrita en el registro de ejecución (`Vacation removed | nombre | inicio | fin | estatus`) y se puede recuperar desde *Archivo → Historial de versiones*. La función no hace nada en sábado ni domingo, así que la limpieza tampoco.
+- **Limpieza automática.** Cada vez que corre `postDailyNotice` (incluso a mano), se eliminan las filas cuya **fecha de fin** es de hace un mes o más (`VACATION_RETENTION_MONTHS`), sea cual sea su `Status`. Con hoy 23 de diciembre, una vacación que terminó el 23 de noviembre se elimina hoy; una del 20 al 25 de noviembre se elimina el 25 de diciembre. Cuenta la fecha de fin, no la fecha en que se pidió. Las filas con fecha de fin vacía o ilegible no se eliminan. Las filas que quedan conservan su orden y se suben para no dejar huecos; la columna `Progress`, las listas desplegables y los colores no se alteran. Cada fila eliminada queda escrita en el registro de ejecución (`Vacation removed | nombre | inicio | fin | estatus`) y se puede recuperar desde *Archivo → Historial de versiones*. La función no hace nada en sábado ni domingo, así que la limpieza tampoco: si el día cae en fin de semana, la fila se elimina el siguiente día hábil.
 - **Colores.** `Status`: `APROBADO` verde, `PENDIENTE` ámbar, `RECHAZADO` rojo. `Progress`: `POR INICIAR` azul, `EN CURSO` índigo, `COMPLETADA` gris. Las filas completadas tienen el texto gris y las demás filas alternan un fondo muy claro. Son reglas de formato condicional: `setupAttendanceTracker` reemplaza las suyas y conserva las que hayas agregado tú.
 
 ### `Holidays`
@@ -380,7 +380,7 @@ Los errores del aviso de Chat están en la sección 15.
 - El ID del Sheet y el espacio de Chat están escritos en el código. Para usarlo con otro archivo o espacio hay que editarlos.
 - El corte de hora compara al segundo, sin tolerancia.
 - El aviso de Chat se publica en el grupo del webhook, no en el espacio de `Config!B4`.
-- Las vacaciones terminadas hace más de 1 mes se eliminan de `Vacations`. Si reprocesas con `runAttendanceForDate` un día anterior a esa ventana, esas personas ya no figuran de vacaciones y saldrían como `NO CHECK-IN`.
+- Las vacaciones terminadas hace 1 mes o más se eliminan de `Vacations`. Si reprocesas con `runAttendanceForDate` un día anterior a esa ventana, esas personas ya no figuran de vacaciones y saldrían como `NO CHECK-IN`.
 
 ---
 

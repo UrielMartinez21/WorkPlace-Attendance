@@ -1120,8 +1120,8 @@ function subtractMonths_(date, months) {
 
 
 // Elimina de la pestana Vacations las filas cuya fecha de fin es
-// anterior a "today" menos VACATION_RETENTION_MONTHS, sea cual sea
-// su estatus. Las demas filas conservan su orden. Una fila con fecha
+// igual o anterior a "today" menos VACATION_RETENTION_MONTHS (hoy 23 de
+// diciembre: se elimina el 23 de noviembre), sea cual sea su estatus. Las demas filas conservan su orden. Una fila con fecha
 // de fin ilegible o vacia no se elimina.
 //
 // No borra filas de la hoja: reescribe A:D con las filas que se
@@ -1157,7 +1157,7 @@ function purgeExpiredVacations_(sheet, today, timezone) {
     rows.forEach((row, index) => {
         const end = toDateString_(row[2], timezone);
 
-        if (isValidDateString_(end) && end < cutoff) {
+        if (isValidDateString_(end) && end <= cutoff) {
             removed.push(row);
         } else {
             kept.push(row);
@@ -1170,7 +1170,7 @@ function purgeExpiredVacations_(sheet, today, timezone) {
 
     if (removed.length === 0) {
         console.log(
-            "Vacations purge: nothing older than " + cutoff + "."
+            "Vacations purge: nothing dated " + cutoff + " or earlier."
         );
         return 0;
     }
@@ -1213,7 +1213,7 @@ function purgeExpiredVacations_(sheet, today, timezone) {
 
     console.log(
         "Vacations purge: " + removed.length +
-        " row(s) ended before " + cutoff + " were removed."
+        " row(s) ended on or before " + cutoff + " were removed."
     );
 
     return removed.length;
@@ -6421,11 +6421,11 @@ function processVacationEmails_(dryRun) {
                 return;
             }
 
-            if (request.end < retentionCutoff) {
+            if (request.end <= retentionCutoff) {
                 summary.ignored++;
 
                 console.log(
-                    mode + "IGNORED (ended before " + retentionCutoff +
+                    mode + "IGNORED (ended on or before " + retentionCutoff +
                     ") | " + name + " | " + request.start + " -> " +
                     request.end
                 );
